@@ -1,0 +1,399 @@
+import { Theme, Ease, Icons } from "theme.slint";
+import { PadButton, PadHint } from "controller.slint";
+import { Ico, ScrollBox, WrapText } from "widgets.slint";
+
+component Replay {
+    in property <int> gen;
+    in property <duration> length: 620ms;
+    out property <float> t: 1;
+    property <bool> instant: false;
+    animate t { duration: instant ? 0ms : length; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    changed gen => {
+        instant = true;
+        t = 0;
+        kick.running = true;
+    }
+    kick := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            instant = false;
+            t = 1;
+        }
+    }
+}
+
+export struct PrintWorkData {
+    name: string,
+    title: string,
+    ongoing: bool,
+    cover: image,
+    loaded: bool,
+    year: string,
+    author: string,
+    chapters: string,
+    description: string,
+    artist: string,
+    downloaded: bool,
+}
+
+export global PrintApi {
+    in-out property <[PrintWorkData]> items;
+    in-out property <bool> appeared: false;
+    callback read(int);
+    callback delete(int);
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> hot;
+    height: label.preferred-height + 4px;
+    width: label.preferred-width + 20px;
+    border-radius: self.height / 2;
+    background: hot ? Theme.alpha(Theme.accent, 0.22) : Theme.alpha(Theme.fg, 0.08);
+    animate background { duration: 200ms; }
+    label := Text {
+        text: root.text;
+        color: Theme.fg;
+        font-size: Theme.base * 0.85;
+    }
+}
+
+component ReadButton inherits Rectangle {
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: "Read";
+    accessible-action-default => { root.clicked(); }
+    out property <bool> hovered: ta.has-hover || controller-selected;
+    property <bool> down: ta.pressed || controller-pressed;
+    property <int> taps: 0;
+    property <length> tap-x;
+    property <length> tap-y;
+    height: 36px;
+    width: label.preferred-width + 36px + (hovered ? 22px : 0px);
+    animate width { duration: 320ms; easing: spring(0.2); }
+    border-radius: self.height / 2;
+    background: hovered ? Theme.accent : transparent;
+    animate background { duration: 160ms; }
+    border-width: 1px;
+    border-color: hovered ? Theme.accent : Theme.alpha(Theme.fg, 0.25);
+    animate border-color { duration: 160ms; }
+    transform-scale: down ? 0.96 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate transform-scale { duration: down ? 100ms : 320ms; easing: down ? ease-out : spring(0.4); }
+    clip: true;
+    changed controller-pressed => {
+        if root.controller-pressed {
+            root.tap-x = root.width / 2;
+            root.tap-y = root.height / 2;
+            root.taps += 1;
+        }
+    }
+    tap := Replay { gen: root.taps; }
+    Rectangle {
+        background: Theme.on-accent;
+        opacity: root.down ? 0.10 : 0;
+        animate opacity { duration: 100ms; }
+    }
+    Rectangle {
+        property <length> size: 2.4 * root.width * tap.t;
+        x: root.tap-x - self.width / 2;
+        y: root.tap-y - self.height / 2;
+        width: size;
+        height: size;
+        border-radius: self.width / 2;
+        background: Theme.on-accent;
+        opacity: root.taps > 0 ? 0.28 * (1 - tap.t) : 0;
+    }
+    label := Text {
+        x: 18px;
+        text: "Read";
+        font-weight: 600;
+        font-size: Theme.base;
+        vertical-alignment: center;
+        color: root.hovered ? Theme.on-accent : Theme.fg;
+        animate color { duration: 160ms; }
+    }
+    Ico {
+        source: Icons.arrow-right;
+        size: 16px;
+        color: Theme.on-accent;
+        x: label.x + label.preferred-width + (root.hovered ? 6px : -4px);
+        y: (parent.height - self.height) / 2;
+        opacity: root.hovered ? 1 : 0;
+        animate x { duration: 360ms; easing: spring(0.35); }
+        animate opacity { duration: root.hovered ? 160ms : 90ms; delay: root.hovered ? 40ms : 0ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.tap-x = self.mouse-x;
+                root.tap-y = self.mouse-y;
+                root.taps += 1;
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+}
+
+component DeleteButton inherits Rectangle {
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: "Remove download";
+    accessible-action-default => { root.clicked(); }
+    out property <bool> hovered: ta.has-hover || controller-selected;
+    property <bool> down: ta.pressed || controller-pressed;
+    width: 36px;
+    height: 36px;
+    border-radius: self.height / 2;
+    background: down ? Theme.alpha(Theme.danger, 0.20) : hovered ? Theme.alpha(Theme.danger, 0.12) : transparent;
+    animate background { duration: 160ms; }
+    border-width: 1px;
+    border-color: hovered ? Theme.alpha(Theme.danger, 0.5) : Theme.alpha(Theme.fg, 0.18);
+    animate border-color { duration: 160ms; }
+    transform-scale: down ? 0.92 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate transform-scale { duration: down ? 100ms : 340ms; easing: down ? ease-out : spring(0.45); }
+    Ico {
+        source: Icons.trash;
+        size: 16px;
+        color: root.hovered ? Theme.danger : Theme.fg;
+        opacity: root.hovered ? 1 : 0.6;
+        transform-rotation: root.down ? 0deg : root.hovered ? -14deg : 0deg;
+        transform-scale: root.hovered ? 1.1 : 1;
+        transform-origin: { x: self.width * 0.2, y: self.height * 0.9 };
+        animate transform-rotation { duration: 420ms; easing: spring(0.55); }
+        animate transform-scale { duration: 320ms; easing: spring(0.4); }
+        animate color, opacity { duration: 160ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PrintCard inherits Rectangle {
+    in property <PrintWorkData> data;
+    in property <int> index;
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
+    in property <bool> controller-remove;
+    in property <bool> pad-target;
+    callback read();
+    callback delete();
+    property <bool> del-hot: false;
+    property <bool> hot: ta.has-hover || read-btn.hovered || del-hot || controller-selected;
+    property <length> lift: hot ? -4px : 0px;
+    animate lift { duration: 320ms; easing: spring(0.2); }
+    property <bool> shown: PrintApi.appeared;
+    min-height: 332px;
+    preferred-height: max(332px, info.preferred-height + 32px);
+    opacity: shown ? 1 : 0;
+    property <length> rise: shown ? 0px : 18px;
+    animate opacity { duration: 450ms; delay: 60ms + min(index, 6) * 70ms; easing: ease; }
+    animate rise { duration: 420ms; delay: 60ms + min(index, 6) * 70ms; easing: Ease.standard; }
+
+    ta := TouchArea { }
+    card := Rectangle {
+        y: root.rise + root.lift;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: root.hot ? Theme.alpha(Theme.accent, 0.55) : Theme.alpha(Theme.fg, 0.07);
+        background: root.hot ? Theme.alpha(Theme.fg, 0.07) : Theme.alpha(Theme.fg, 0.035);
+        drop-shadow-blur: root.hot ? 26px : 0px;
+        drop-shadow-offset-y: root.hot ? 10px : 0px;
+        drop-shadow-color: Theme.alpha(#000000, root.hot ? 0.28 : 0);
+        animate background, border-color { duration: 160ms; }
+        animate drop-shadow-blur, drop-shadow-offset-y, drop-shadow-color { duration: 260ms; easing: ease-out; }
+
+        cover := Rectangle {
+            x: 16px;
+            y: 16px;
+            width: 220px;
+            height: 300px;
+            border-radius: 10px;
+            drop-shadow-blur: root.hot ? 30px : 20px;
+            drop-shadow-offset-y: root.hot ? 14px : 8px;
+            drop-shadow-color: root.hot ? #00000085 : #00000073;
+            background: Theme.alpha(Theme.fg, 0.05);
+            transform-scale: root.hot ? 1.035 : 1;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            animate transform-scale { duration: 380ms; easing: spring(0.25); }
+            animate drop-shadow-blur, drop-shadow-offset-y, drop-shadow-color { duration: 300ms; easing: ease-out; }
+            Rectangle {
+                border-radius: 10px;
+                clip: true;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: data.cover;
+                    image-fit: ImageFit.cover;
+                    opacity: data.loaded ? 1 : 0;
+                    animate opacity { duration: 300ms; }
+                }
+            }
+        }
+
+        info := VerticalLayout {
+            x: cover.x + cover.width + 18px;
+            y: 16px;
+            width: parent.width - self.x - 16px;
+            height: parent.height - 32px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: data.title;
+                    font-size: Theme.base * 1.2;
+                    font-weight: 700;
+                    color: Theme.fg;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+                if data.ongoing: Rectangle {
+                    width: ongoing.preferred-width + 20px;
+                    height: ongoing.preferred-height + 2px;
+                    border-radius: self.height / 2;
+                    background: #ff55551f;
+                    border-width: 1px;
+                    border-color: #ff555573;
+                    ongoing := Text {
+                        text: "Ongoing";
+                        color: Theme.danger;
+                        font-weight: 700;
+                        font-size: Theme.base * 0.85;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Chip { text: data.year; hot: root.hot; }
+                Chip { text: "by " + data.author; hot: root.hot; }
+                if data.chapters != "": Chip { text: "Chapters: " + data.chapters; hot: root.hot; }
+            }
+            WrapText {
+                text: data.description;
+                ink: Theme.alpha(Theme.fg, 0.8);
+                font-size: Theme.base;
+            }
+            WrapText {
+                text: "Art  ·  " + data.artist;
+                ink: Theme.alpha(Theme.fg, 0.65);
+                font-size: Theme.base;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                read-btn := ReadButton {
+                    controller-selected: root.controller-selected && !root.controller-remove;
+                    controller-pressed: root.controller-pressed && !root.controller-remove;
+                    clicked => { root.read(); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    if root.pad-target: PadHint {
+                        button: PadButton.south;
+                        offered: !root.controller-remove;
+                        x: 0px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    if root.pad-target && data.downloaded: PadHint {
+                        button: PadButton.south;
+                        offered: root.controller-remove;
+                        x: parent.width - self.width;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+                if data.downloaded: DeleteButton {
+                    controller-selected: root.controller-selected && root.controller-remove;
+                    controller-pressed: root.controller-pressed && root.controller-remove;
+                    changed hovered => { root.del-hot = self.hovered; }
+                    clicked => { root.delete(); }
+                }
+            }
+        }
+    }
+}
+
+export component PrintWorksPage inherits Rectangle {
+    in property <bool> controller-active;
+    in property <bool> controller-pressed;
+    private property <int> selection: 0;
+    private property <int> selected-index: clamp(selection, 0, max(0, PrintApi.items.length - 1));
+    private property <bool> remove-focused: false;
+    private property <bool> can-remove: PrintApi.items.length > 0 && PrintApi.items[selected-index].downloaded;
+    changed can-remove => { if !root.can-remove { root.remove-focused = false; } }
+
+    public function controller-move(dx: int, dy: int) {
+        if PrintApi.items.length == 0 { return; }
+        if dy != 0 {
+            let next = clamp(root.selected-index + dy, 0, PrintApi.items.length - 1);
+            if next != root.selected-index {
+                root.selection = next;
+                root.remove-focused = false;
+            }
+        } else if dx != 0 {
+            root.remove-focused = dx > 0 && root.can-remove;
+        }
+    }
+
+    public function controller-accept() {
+        if PrintApi.items.length == 0 { return; }
+        if root.remove-focused && root.can-remove {
+            root.remove-focused = false;
+            PrintApi.delete(root.selected-index);
+        } else {
+            PrintApi.read(root.selected-index);
+        }
+    }
+
+    background: Theme.bg;
+    animate background { duration: 300ms; }
+    property <length> gap: 14px;
+    private property <length> top-inset: 26px;
+    header := Text {
+        y: 14px;
+        width: root.width;
+        horizontal-alignment: center;
+        text: "Print Works";
+        font-size: Theme.base * 1.45;
+        font-weight: 700;
+        color: Theme.fg;
+    }
+    scroller := ScrollBox {
+        y: header.y + header.preferred-height + 4px;
+        height: root.height - self.y;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            width: root.width;
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: root.top-inset;
+            padding-bottom: 20px;
+            spacing: root.gap;
+            alignment: start;
+            for item[i] in PrintApi.items: PrintCard {
+                data: item;
+                index: i;
+                pad-target: root.selected-index == i;
+                controller-selected: root.controller-active && root.selected-index == i;
+                controller-pressed: root.controller-pressed && root.selected-index == i;
+                controller-remove: root.remove-focused && root.can-remove;
+                changed controller-selected => {
+                    if self.controller-selected {
+                        scroller.reveal-range(self.y - root.top-inset, self.y + self.height);
+                    }
+                }
+                read => { root.selection = i; root.remove-focused = false; PrintApi.read(i); }
+                delete => { PrintApi.delete(i); }
+            }
+        }
+    }
+}

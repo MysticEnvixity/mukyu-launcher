@@ -1,0 +1,595 @@
+import "fonts/Rubik.ttf";
+import { Theme, Ease, Icons } from "theme.slint";
+import { ControllerApi, ControllerDevice, PadButton, PadHint } from "controller.slint";
+import { Ico, Scrim, MenuItem, WindowInfo, PressFeedback } from "widgets.slint";
+import { GamesPage, GamesApi, GameCardData, GameSettingsApi, GameSettingsDialog, AddGameApi, AddGameDialog, LibraryMode } from "games.slint";
+import { MusicPage, MusicApi, TrackRow } from "music.slint";
+import { PrintWorksPage, PrintApi, PrintWorkData } from "printworks.slint";
+import { OneccPage, OneccApi, OneccGame, OneccRow, OneccCell, OneccSuggestion, OneccPinned, OneccExportDialog, ExportApi, ExportGame } from "onecc.slint";
+import { StatsPage, StatsApi, StatTerm, StatGame } from "stats.slint";
+import { SettingsDialog, SettingsApi } from "settings.slint";
+import { TitleBar } from "titlebar.slint";
+import { MessageDialog, DownloadDialog, DialogApi, DownloadApi, DialogButton } from "dialogs.slint";
+import { ReaderWindow } from "reader.slint";
+import { UpdateDialog, UpdateApi, ChangelogDialog, ChangelogApi } from "update.slint";
+
+export { Theme, ControllerApi, ControllerDevice, GamesApi, GameCardData, GameSettingsApi, AddGameApi, LibraryMode, MusicApi, TrackRow, MenuItem, PrintApi, PrintWorkData, OneccApi, OneccGame, OneccRow, OneccCell, OneccSuggestion, OneccPinned, ExportApi, ExportGame, StatsApi, StatTerm, StatGame, SettingsApi, DialogApi, DownloadApi, DialogButton, ReaderWindow, UpdateApi, ChangelogApi, WindowInfo }
+
+export global AppApi {
+    in-out property <int> tab: 0;
+    in-out property <bool> ready: false;
+    in-out property <bool> window-expanded: false;
+    callback minimize-window();
+    callback toggle-window-maximized();
+    callback close-window();
+    callback tab-changed(int);
+    callback escape();
+    callback scrim-clicked();
+}
+
+component TabSwitcher inherits Rectangle {
+    in property <bool> enabled: true;
+    private property <[string]> labels: ["Games", "Music", "Print Works", "Clears", "Stats"];
+    private property <length> tab-width: 122px;
+    private property <length> selected-center: (AppApi.tab + 0.5) * tab-width;
+    private property <length> leading-center: selected-center;
+    private property <length> trailing-center: selected-center;
+    private property <length> underline-width: AppApi.tab == 2 ? 88px : 56px;
+
+    animate leading-center { duration: 250ms; easing: cubic-bezier(0.18, 0.78, 0.3, 1); }
+    animate trailing-center { duration: 250ms; easing: cubic-bezier(0.32, 0.12, 0.28, 1); }
+    animate underline-width { duration: 250ms; easing: Ease.standard; }
+
+    width: labels.length * tab-width;
+    height: 48px;
+    forward-focus: keyboard;
+
+    accessible-role: tab-list;
+    accessible-enabled: enabled;
+    accessible-orientation: Orientation.horizontal;
+    accessible-item-count: labels.length;
+    accessible-delegate-focus: AppApi.tab;
+
+    function select-tab(index: int) {
+        if root.enabled && index != AppApi.tab {
+            AppApi.tab = index;
+            AppApi.tab-changed(index);
+        }
+    }
+
+    for label[i] in labels: Rectangle {
+        property <bool> selected: AppApi.tab == i;
+        property <bool> focused: selected && root.enabled && keyboard.has-focus;
+        x: i * root.tab-width;
+        width: root.tab-width;
+        height: parent.height;
+
+        accessible-role: tab;
+        accessible-enabled: root.enabled;
+        accessible-label: label;
+        accessible-item-index: i;
+        accessible-item-selectable: true;
+        accessible-item-selected: self.selected;
+        accessible-action-default => { root.select-tab(i); }
+
+        tab-surface := Rectangle {
+            x: 7px;
+            y: 4px;
+            width: parent.width - 2 * self.x;
+            height: parent.height - 12px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.alpha(Theme.accent, parent.focused ? 0.72 : 0);
+            background: Theme.alpha(Theme.accent, touch.pressed ? 0.18 : touch.has-hover ? 0.10 : 0);
+            animate background { duration: touch.pressed ? 85ms : 150ms; easing: Ease.standard; }
+            animate border-color { duration: 150ms; easing: Ease.standard; }
+        }
+
+        tab-label := Text {
+            x: tab-surface.x;
+            y: tab-surface.y - 1px;
+            width: tab-surface.width;
+            height: tab-surface.height;
+            text: label;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: Theme.base + 2px;
+            font-weight: 600;
+            color: parent.selected || touch.has-hover ? Theme.fg : Theme.fg-dim;
+            accessible-role: none;
+            animate color { duration: 150ms; easing: Ease.standard; }
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.select-tab(i); }
+        }
+    }
+
+    Rectangle {
+        x: min(root.leading-center, root.trailing-center) - root.underline-width / 2;
+        y: parent.height - self.height;
+        width: root.underline-width + abs(root.leading-center - root.trailing-center);
+        height: 3px;
+        border-radius: self.height / 2;
+        background: Theme.accent;
+        animate background { duration: 180ms; easing: Ease.standard; }
+    }
+
+    keyboard := FocusScope {
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow {
+                root.select-tab(mod(AppApi.tab + root.labels.length - 1, root.labels.length));
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                root.select-tab(mod(AppApi.tab + 1, root.labels.length));
+                return accept;
+            }
+            if event.text == Key.Home {
+                root.select-tab(0);
+                return accept;
+            }
+            if event.text == Key.End {
+                root.select-tab(root.labels.length - 1);
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component GearButton inherits Rectangle {
+    in property <bool> controller-pressed;
+    callback clicked();
+    private property <bool> down: ta.pressed || controller-pressed;
+    width: 40px;
+    height: 40px;
+    border-radius: root.down ? 15px : 12px;
+    background: root.down ? Theme.alpha(Theme.accent, 0.24) : ta.has-hover ? Theme.alpha(Theme.accent, 0.14) : transparent;
+    transform-scale: root.down ? 0.92 : 1;
+    animate background { duration: 180ms; }
+    animate border-radius { duration: 220ms; easing: Ease.standard; }
+    animate transform-scale { duration: 180ms; }
+    Ico {
+        source: Icons.gear;
+        size: 21px;
+        color: ta.has-hover || root.down ? Theme.accent : Theme.fg-dim;
+        transform-rotation: root.down ? 70deg : ta.has-hover ? 35deg : 0deg;
+        transform-scale: root.down ? 0.9 : 1;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        animate transform-rotation, transform-scale { duration: 220ms; easing: Ease.standard; }
+        animate color { duration: 180ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+enum ControllerPress { page, game-settings, dialog, app-settings, favorite }
+
+component AppContent inherits FocusScope {
+    in property <length> corner-radius;
+
+    Rectangle {
+        background: Theme.bg;
+        border-radius: root.corner-radius;
+        clip: root.corner-radius > 0px;
+        animate background { duration: 300ms; }
+        @children
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Mukyu Launcher";
+    icon: Icons.app-icon;
+    preferred-width: 1280px;
+    preferred-height: 720px + title-bar-height;
+    min-width: 820px;
+    min-height: 560px + title-bar-height;
+    no-frame: !SettingsApi.system-title-bar;
+    resize-border-width: self.no-frame ? 5px : 0px;
+    background: corner-radius > 0px ? transparent : Theme.bg;
+    default-font-family: "Rubik";
+    default-font-size: Theme.base;
+    in property <length> client-corner-radius;
+    private property <length> corner-radius: self.no-frame && !self.full-screen && !self.maximized && !AppApi.window-expanded
+        ? client-corner-radius : 0px;
+
+    changed width => {
+        Theme.scale = max(0.65, min(1.0, min(self.width / 1280px, content-height / 720px)));
+        WindowInfo.width = self.width;
+    }
+    changed height => { WindowInfo.height = self.height; }
+    changed content-height => {
+        Theme.scale = max(0.65, min(1.0, min(self.width / 1280px, content-height / 720px)));
+    }
+    init => {
+        Theme.scale = max(0.65, min(1.0, min(self.width / 1280px, content-height / 720px)));
+        WindowInfo.width = self.width;
+        WindowInfo.height = self.height;
+        keys.focus();
+    }
+
+    in property <bool> controller-active: false;
+    // Arrow-key menu navigation turns this on so focused items show the same
+    // highlight as gamepad navigation.
+    private property <bool> keyboard-nav: false;
+    private property <bool> nav-active: root.controller-active || root.keyboard-nav;
+    private property <int> edit-game: OneccApi.edit-game;
+    callback controller-move(int, int);
+    callback controller-accept();
+    callback controller-settings();
+    callback controller-app-settings();
+    callback controller-dialog-move(int, int);
+    callback controller-favorite();
+    callback controller-dialog-accept();
+    callback controller-cancel-press();
+    out property <bool> game-settings-active: GamesApi.settings-open && !other-overlay;
+    private property <int> active-tab: AppApi.tab;
+    private property <int> active-dialog: ChangelogApi.open ? 6 : UpdateApi.open ? 5
+        : DialogApi.open ? 2 : DownloadApi.open ? 3 : root.game-settings-active ? 1 : SettingsApi.open ? 4 : 0;
+    private property <int> update-state: UpdateApi.state;
+    private property <int> download-state: DownloadApi.state;
+    private property <ControllerPress> pending-press: ControllerPress.page;
+    private property <bool> dialog-pressed: action-press.pressed && pending-press == ControllerPress.dialog;
+    private property <bool> page-pressed: action-press.pressed && pending-press == ControllerPress.page;
+
+    changed active-tab => {
+        action-press.cancel();
+        keys.focus();
+    }
+    changed active-dialog => {
+        if root.dialog-pressed { action-press.cancel(); }
+        // Game settings manages its own focus. Other dialogs use the root
+        // keyboard handler, which must regain focus after a text field closes.
+        if root.active-dialog != 1 { keys.focus(); }
+    }
+    changed edit-game => { if root.edit-game < 0 { keys.focus(); } }
+    changed any-overlay => { if !root.any-overlay { keys.focus(); } }
+    changed download-state => {
+        if root.dialog-pressed && root.active-dialog == 3 { action-press.cancel(); }
+    }
+    changed update-state => {
+        if root.dialog-pressed && root.active-dialog == 5 { action-press.cancel(); }
+    }
+    changed controller-active => { if !root.controller-active { action-press.cancel(); } }
+    controller-cancel-press => { action-press.cancel(); }
+
+    public function switch-tab(index: int) {
+        if index != AppApi.tab {
+            AppApi.tab = index;
+            AppApi.tab-changed(index);
+        }
+    }
+
+    function press-control(action: ControllerPress) {
+        if !action-press.pressed {
+            root.pending-press = action;
+            action-press.press();
+        }
+    }
+
+    action-press := PressFeedback {
+        released => {
+            if root.pending-press == ControllerPress.dialog {
+                root.accept-dialog-selection();
+            } else if !root.any-overlay && !UpdateApi.open && !ChangelogApi.open && !WindowInfo.menu-open {
+                if root.pending-press == ControllerPress.game-settings && AppApi.tab == 0 {
+                    games.controller-settings();
+                } else if root.pending-press == ControllerPress.app-settings {
+                    app-gear.clicked();
+                } else if root.pending-press == ControllerPress.favorite && AppApi.tab == 1 {
+                    music.confirm-favorite();
+                } else if root.pending-press == ControllerPress.page {
+                    if AppApi.tab == 0 { games.controller-accept(); }
+                    if AppApi.tab == 1 { music.controller-accept(); }
+                    if AppApi.tab == 2 { print.controller-accept(); }
+                }
+            }
+        }
+    }
+
+    controller-move(dx, dy) => {
+        if action-press.pressed { return; }
+        if AppApi.tab == 0 { games.controller-move(dx, dy); }
+        if AppApi.tab == 1 { music.controller-move(dx, dy); }
+        if AppApi.tab == 2 { print.controller-move(dx, dy); }
+    }
+    controller-accept => { root.press-control(ControllerPress.page); }
+    controller-settings => { if AppApi.tab == 0 { root.press-control(ControllerPress.game-settings); } }
+    controller-app-settings => { root.press-control(ControllerPress.app-settings); }
+    controller-favorite => {
+        if AppApi.tab == 1 && !root.any-overlay && !root.other-overlay && !WindowInfo.menu-open && !action-press.pressed
+            && music.prepare-favorite() {
+            root.press-control(ControllerPress.favorite);
+        }
+    }
+    controller-dialog-move(dx, dy) => {
+        if action-press.pressed || WindowInfo.menu-open { return; }
+        if ChangelogApi.open { changelog-dialog.move-selection(dx, dy); }
+        else if UpdateApi.open { update-dialog.move-selection(dx, dy); }
+        else if DialogApi.open { message-dialog.move-selection(dx != 0 ? dx : dy); }
+        else if DownloadApi.open { download-dialog.move-selection(dx != 0 ? dx : dy); }
+        else if root.game-settings-active { if dy != 0 { game-settings.move-selection(dy); } }
+        else if SettingsApi.open { launcher-settings.move-selection(dx, dy); }
+    }
+
+    function accept-dialog-selection() {
+        if WindowInfo.menu-open { return; }
+        if ChangelogApi.open { changelog-dialog.accept-selection(); }
+        else if UpdateApi.open { update-dialog.accept-selection(); }
+        else if DialogApi.open { message-dialog.accept-selection(); }
+        else if DownloadApi.open { download-dialog.accept-selection(); }
+        else if root.game-settings-active { game-settings.accept-selection(); }
+        else if SettingsApi.open { launcher-settings.accept-selection(); }
+    }
+
+    function dialog-nav-active(id: int) -> bool {
+        return root.nav-active && root.active-dialog == id;
+    }
+
+    function keyboard-move(dx: int, dy: int) -> bool {
+        if WindowInfo.menu-open || action-press.pressed { return false; }
+        if root.active-dialog != 0 {
+            root.keyboard-nav = true;
+            root.controller-dialog-move(dx, dy);
+            return true;
+        }
+        if root.any-overlay { return false; }
+        if AppApi.tab == 3 {
+            OneccApi.move-selection(dx, dy);
+            return true;
+        }
+        if AppApi.tab > 2 { return false; }
+        root.keyboard-nav = true;
+        root.controller-move(dx, dy);
+        true
+    }
+
+    function keyboard-accept() -> bool {
+        if WindowInfo.menu-open || action-press.pressed { return false; }
+        if root.active-dialog != 0 {
+            root.keyboard-nav = true;
+            root.accept-dialog-selection();
+            return true;
+        }
+        if root.any-overlay { return false; }
+        if AppApi.tab == 3 {
+            OneccApi.accept-selection();
+            return true;
+        }
+        if AppApi.tab > 2 { return false; }
+        root.keyboard-nav = true;
+        if AppApi.tab == 0 { games.controller-accept(); }
+        else if AppApi.tab == 1 { music.controller-accept(); }
+        else { print.controller-accept(); }
+        true
+    }
+    controller-dialog-accept => { root.press-control(ControllerPress.dialog); }
+
+    property <length> title-bar-height: self.no-frame ? 36px : 0px;
+    property <length> content-height: self.height - title-bar-height;
+    property <bool> any-overlay: GamesApi.settings-open || AddGameApi.open || SettingsApi.open || DialogApi.open || DownloadApi.open || ExportApi.open;
+    private property <bool> other-overlay: SettingsApi.open || DialogApi.open || DownloadApi.open || UpdateApi.open || ChangelogApi.open || ExportApi.open;
+    property <float> page-pos: AppApi.tab;
+    animate page-pos { duration: 260ms; easing: Ease.emphasized; }
+
+    keys := AppContent {
+        corner-radius: root.corner-radius;
+        key-pressed(e) => {
+            if e.text == Key.Escape { AppApi.escape(); return accept; }
+            if e.text == Key.LeftArrow { if root.keyboard-move(-1, 0) { return accept; } }
+            if e.text == Key.RightArrow { if root.keyboard-move(1, 0) { return accept; } }
+            if e.text == Key.UpArrow { if root.keyboard-move(0, -1) { return accept; } }
+            if e.text == Key.DownArrow { if root.keyboard-move(0, 1) { return accept; } }
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat {
+                if root.keyboard-accept() { return accept; }
+            }
+            if !e.repeat {
+                if e.text == Key.F5 && AppApi.tab == 0 && tabs.enabled {
+                    GamesApi.random-game();
+                    return accept;
+                }
+                if e.modifiers.control && tabs.enabled {
+                    if e.text == "1" { root.switch-tab(0); return accept; }
+                    if e.text == "2" { root.switch-tab(1); return accept; }
+                    if e.text == "3" { root.switch-tab(2); return accept; }
+                    if e.text == "4" { root.switch-tab(3); return accept; }
+                    if e.text == "5" { root.switch-tab(4); return accept; }
+                    if e.text == "f" && AppApi.tab == 0 { games.focus-search(); return accept; }
+                }
+            }
+            reject
+        }
+
+        header := Rectangle {
+            y: root.title-bar-height;
+            height: 58px;
+            Rectangle {
+                y: parent.height - self.height;
+                height: 1px;
+                background: Theme.alpha(Theme.fg, 0.08);
+                animate background { duration: 180ms; easing: Ease.standard; }
+            }
+            tabs := TabSwitcher {
+                x: round((parent.width - self.width) / 2px) * 1px;
+                y: 10px;
+                enabled: !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
+            }
+            previous-tab-hint := PadHint {
+                button: PadButton.left-shoulder;
+                offered: tabs.enabled;
+                x: tabs.x - self.width - 9px;
+                y: tabs.y + (tabs.height - self.height) / 2 - 2px;
+            }
+            next-tab-hint := PadHint {
+                button: PadButton.right-shoulder;
+                offered: tabs.enabled;
+                x: tabs.x + tabs.width + 9px;
+                y: tabs.y + (tabs.height - self.height) / 2 - 2px;
+            }
+            PadHint {
+                button: PadButton.menu;
+                offered: !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
+                x: app-gear.x - self.width - 6px;
+                y: app-gear.y + (app-gear.height - self.height) / 2;
+            }
+            app-gear := GearButton {
+                controller-pressed: action-press.pressed && root.pending-press == ControllerPress.app-settings;
+                x: parent.width - self.width - 12px;
+                y: (parent.height - self.height) / 2 + 2px;
+                clicked => { SettingsApi.open = true; SettingsApi.page = 2; }
+            }
+        }
+
+        pages := Rectangle {
+            y: header.y + header.height;
+            height: root.height - self.y;
+            clip: true;
+            games := GamesPage {
+                controller-pressed: root.page-pressed && AppApi.tab == 0;
+                settings-pressed: action-press.pressed && root.pending-press == ControllerPress.game-settings;
+                keyboard-nav: root.keyboard-nav;
+                enabled: AppApi.tab == 0 && !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
+                x: (0 - root.page-pos) * parent.width;
+                width: parent.width;
+                height: parent.height;
+                visible: abs(0 - root.page-pos) < 0.999;
+            }
+            music := MusicPage {
+                favorite-pressed: action-press.pressed && root.pending-press == ControllerPress.favorite;
+                controller-pressed: root.page-pressed && AppApi.tab == 1;
+                controller-active: root.nav-active && AppApi.tab == 1;
+                x: (1 - root.page-pos) * parent.width;
+                width: parent.width;
+                height: parent.height;
+                visible: abs(1 - root.page-pos) < 0.999;
+            }
+            print := PrintWorksPage {
+                controller-pressed: root.page-pressed && AppApi.tab == 2;
+                controller-active: root.nav-active && AppApi.tab == 2;
+                x: (2 - root.page-pos) * parent.width;
+                width: parent.width;
+                height: parent.height;
+                visible: abs(2 - root.page-pos) < 0.999;
+            }
+            onecc := OneccPage {
+                enabled: AppApi.tab == 3 && !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
+                x: (3 - root.page-pos) * parent.width;
+                width: parent.width;
+                height: parent.height;
+                visible: abs(3 - root.page-pos) < 0.999;
+            }
+            stats := StatsPage {
+                enabled: AppApi.tab == 4 && !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
+                x: (4 - root.page-pos) * parent.width;
+                width: parent.width;
+                height: parent.height;
+                visible: abs(4 - root.page-pos) < 0.999;
+            }
+            TouchArea {
+                enabled: abs(root.page-pos - AppApi.tab) > 0.01;
+                visible: self.enabled;
+            }
+        }
+
+        Scrim {
+            shown: root.any-overlay;
+            strength: 0.42;
+            dismiss => { AppApi.scrim-clicked(); }
+        }
+
+        game-settings := GameSettingsDialog {
+            shown: GamesApi.settings-open;
+            controller-pressed: root.dialog-pressed && root.game-settings-active;
+            active: root.game-settings-active;
+            width: min(540px, root.width - 48px);
+            height: min(self.content-height, max(0px, root.content-height - 48px));
+            x: round((root.width - self.width) / 2px) * 1px;
+            y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
+        }
+
+        add-game := AddGameDialog {
+            active: AddGameApi.open && !root.other-overlay && !AddGameApi.busy;
+            width: min(500px, root.width - 48px);
+            height: min(560px, max(0px, root.content-height - 48px));
+            x: round((root.width - self.width) / 2px) * 1px;
+            y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
+        }
+
+        launcher-settings := SettingsDialog {
+            shown: SettingsApi.open;
+            controller-active: root.dialog-nav-active(4);
+            controller-pressed: root.dialog-pressed && root.active-dialog == 4;
+            x: round((root.width - self.width) / 2px) * 1px;
+            y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
+        }
+
+        download-dialog := DownloadDialog {
+            controller-pressed: root.dialog-pressed && root.active-dialog == 3;
+            controller-active: root.dialog-nav-active(3);
+            x: round((root.width - self.width) / 2px) * 1px;
+            y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
+        }
+
+        message-dialog := MessageDialog {
+            controller-pressed: root.dialog-pressed && root.active-dialog == 2;
+            controller-active: root.dialog-nav-active(2);
+            x: round((root.width - self.width) / 2px) * 1px;
+            y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
+        }
+
+        export-dialog := OneccExportDialog {
+            width: min(540px, root.width - 48px);
+            height: min(520px, max(280px, root.content-height - 48px));
+            x: round((root.width - self.width) / 2px) * 1px;
+            y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
+        }
+
+        Scrim {
+            shown: (UpdateApi.open || ChangelogApi.open) && !root.any-overlay;
+            strength: 0.42;
+        }
+
+        Rectangle {
+            background: black;
+            opacity: (UpdateApi.open || ChangelogApi.open) && root.any-overlay ? 0.3 : 0;
+            visible: self.opacity > 0.001;
+            animate opacity { duration: 220ms; easing: ease-out; }
+            TouchArea {
+                enabled: UpdateApi.open || ChangelogApi.open;
+                scroll-event(e) => { accept }
+            }
+        }
+
+        update-dialog := UpdateDialog {
+            controller-active: root.dialog-nav-active(5);
+            controller-pressed: root.dialog-pressed && root.active-dialog == 5;
+            x: round((root.width - self.width) / 2px) * 1px;
+            y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
+        }
+
+        changelog-dialog := ChangelogDialog {
+            controller-active: root.dialog-nav-active(6);
+            controller-pressed: root.dialog-pressed && root.active-dialog == 6;
+            x: round((root.width - self.width) / 2px) * 1px;
+            y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
+        }
+
+        if root.no-frame: TitleBar {
+            y: 0px;
+            height: root.title-bar-height;
+            title: root.title;
+            expanded: AppApi.window-expanded;
+            keyboard-enabled: !root.controller-active;
+            minimize => { AppApi.minimize-window(); }
+            toggle-maximized => { AppApi.toggle-window-maximized(); }
+            close => { AppApi.close-window(); }
+        }
+    }
+}

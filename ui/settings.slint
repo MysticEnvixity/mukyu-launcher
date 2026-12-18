@@ -1,0 +1,1217 @@
+import { Theme, Ease, Icons } from "theme.slint";
+import { ControllerApi, PadButton, PadHint } from "controller.slint";
+import { Ico, Btn, Field, ScrollBox, Switch, PressFeedback } from "widgets.slint";
+
+export global SettingsApi {
+    in-out property <bool> open: false;
+    in-out property <int> page: 2;
+    in-out property <bool> dark: true;
+    in-out property <string> accent: "#d96bc8";
+    in-out property <[string]> presets: ["#d96bc8", "#e97fae", "#9b87f5", "#62a0ea", "#5cc8c8", "#78c98a", "#e99a5a", "#d9bc66"];
+    in-out property <[color]> preset-colors: [#d96bc8, #e97fae, #9b87f5, #62a0ea, #5cc8c8, #78c98a, #e99a5a, #d9bc66];
+    in-out property <[string]> preset-names: ["Pink", "Rose", "Purple", "Blue", "Cyan", "Green", "Orange", "Yellow"];
+    in-out property <string> build-title: "Linux build";
+    in-out property <string> build-arch: "x86_64";
+    in-out property <string> version: "";
+    in-out property <float> hue: 0.85;
+    in-out property <float> sat: 0.5;
+    in-out property <float> val: 0.85;
+    in-out property <string> hex-text: "#d96bc8";
+    in-out property <bool> picker-open: false;
+    in-out property <bool> system-title-bar: false;
+    callback set-system-title-bar(bool);
+    in-out property <bool> hide-library-view-button: false;
+    callback set-hide-library-view-button(bool);
+    in-out property <bool> auto-update: true;
+    callback set-auto-update(bool);
+    in-out property <bool> show-changelog: true;
+    callback set-show-changelog(bool);
+    in-out property <int> update-check: 0;
+    in-out property <string> update-check-text;
+    callback check-updates();
+    in-out property <string> thprac-path: "";
+    callback choose-thprac();
+    callback clear-thprac();
+
+    callback close();
+    callback set-dark(bool);
+    callback pick-preset(string);
+    callback picker-changed(float, float, float, bool);
+    callback hex-entered(string);
+    callback step-hex(int, int);
+    callback open-github();
+    pure callback hsv-color(float, float, float) -> color;
+}
+
+component NavButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> active;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
+    callback clicked();
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    private property <bool> hot: ta.has-hover || keys.has-focus || controller-focused;
+    private property <bool> down: ta.pressed || key-press.pressed || controller-pressed;
+    key-press := PressFeedback {
+        released => { if keys.has-focus { root.clicked(); } }
+    }
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    height: 34px;
+    border-radius: 10px;
+    border-width: controller-focused ? 2px : 0px;
+    border-color: Theme.fg;
+    background: down ? Theme.alpha(Theme.fg, 0.15) : active ? Theme.alpha(Theme.accent, hot ? 0.28 : 0.2)
+        : hot ? Theme.alpha(Theme.fg, 0.07) : transparent;
+    transform-scale: down ? 0.97 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate transform-scale { duration: down ? 85ms : 220ms; easing: Ease.standard; }
+    animate background { duration: 160ms; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Ico {
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            size: 16px;
+            color: root.active || root.hot ? Theme.fg : Theme.fg-dim;
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-size: Theme.px(13px);
+            font-weight: root.active ? 700 : 500;
+            color: root.active || root.hot ? Theme.fg : Theme.fg-dim;
+            animate color { duration: 160ms; }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    in property <bool> controller-focused;
+    height: max(40px, txt.preferred-height + 18px);
+    Rectangle {
+        x: 5px;
+        y: 3px;
+        width: parent.width - 10px;
+        height: parent.height - 6px;
+        border-radius: 8px;
+        border-width: root.controller-focused ? 1.5px : 0px;
+        border-color: Theme.alpha(Theme.fg, 0.85);
+        background: root.controller-focused ? Theme.alpha(Theme.accent, 0.08) : transparent;
+        animate background { duration: 150ms; }
+    }
+    txt := VerticalLayout {
+        x: 14px;
+        width: parent.width - 28px - ctrl.width - 12px;
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: root.title;
+            color: Theme.fg;
+            font-size: Theme.px(12px);
+            font-weight: 700;
+        }
+        if root.desc != "": Text {
+            text: root.desc;
+            color: Theme.fg-dim;
+            font-size: Theme.px(10px);
+            wrap: word-wrap;
+        }
+    }
+    ctrl := HorizontalLayout {
+        x: parent.width - self.width - 14px;
+        y: (parent.height - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        @children
+    }
+}
+
+component CheckUpdatesButton inherits Rectangle {
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
+    property <bool> busy: SettingsApi.update-check == 1;
+    property <bool> hovered: !busy && (ta.has-hover || keys.has-focus || controller-focused);
+    private property <bool> down: !busy && (ta.pressed || key-press.pressed || controller-pressed);
+    forward-focus: keys;
+    key-press := PressFeedback {
+        released => { if !root.busy && keys.has-focus { SettingsApi.check-updates(); } }
+    }
+    keys := FocusScope {
+        width: 0;
+        height: 0;
+        enabled: !root.busy;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    height: 36px;
+    width: lay.preferred-width;
+    border-radius: 10px;
+    background: down ? Theme.alpha(Theme.accent, 0.32) : hovered ? Theme.alpha(Theme.accent, 0.24) : Theme.alpha(Theme.accent, 0.14);
+    border-width: 1px;
+    border-color: controller-focused ? Theme.fg : hovered ? Theme.alpha(Theme.accent, 0.45) : Theme.alpha(Theme.accent, 0.22);
+    transform-scale: down ? 0.96 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate background, border-color { duration: 180ms; }
+    animate transform-scale { duration: down ? 85ms : 180ms; easing: ease-out; }
+    lay := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 8px;
+        Ico {
+            y: (parent.height - self.height) / 2;
+            source: Icons.refresh;
+            size: 16px;
+            color: Theme.accent;
+            property <angle> spin: root.busy ? mod(animation-tick() / 800ms, 1.0) * 360deg : 0deg;
+            property <angle> nudge: ta.has-hover && !root.controller-focused && !root.busy ? 60deg : 0deg;
+            animate nudge { duration: root.controller-focused ? 0ms : 280ms; easing: ease-out; }
+            transform-rotation: self.spin + self.nudge;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+        }
+        Text {
+            min-width: probe.preferred-width;
+            text: root.busy ? "Checking…" : "Check for updates";
+            font-size: Theme.px(12px);
+            font-weight: 700;
+            color: Theme.fg;
+            vertical-alignment: center;
+        }
+    }
+    probe := Text {
+        visible: false;
+        text: "Check for updates";
+        font-size: Theme.px(12px);
+        font-weight: 700;
+    }
+    ta := TouchArea {
+        enabled: !root.busy;
+        mouse-cursor: root.busy ? default : pointer;
+        clicked => { SettingsApi.check-updates(); }
+    }
+}
+
+component UpdateCheckStatus inherits Rectangle {
+    property <int> st: SettingsApi.update-check;
+    property <bool> shown: st >= 2;
+    property <bool> bad: st == 3;
+    height: 22px;
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: 220ms; easing: ease-out; }
+    HorizontalLayout {
+        x: 4px;
+        y: root.shown ? 0px : -6px;
+        animate y { duration: 380ms; easing: Ease.emphasized; }
+        spacing: 6px;
+        alignment: start;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            background: root.bad ? Theme.alpha(Theme.danger, 0.18) : Theme.accent;
+            Ico {
+                source: root.bad ? Icons.close : Icons.check;
+                size: 12px;
+                color: root.bad ? Theme.danger-text : Theme.on-accent;
+                transform-scale: root.shown ? 1 : 0.3;
+                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                animate transform-scale { duration: 460ms; delay: 80ms; easing: Ease.spring; }
+            }
+        }
+        Text {
+            text: SettingsApi.update-check-text;
+            font-size: Theme.px(11px);
+            font-weight: 600;
+            color: root.bad ? Theme.danger-text : Theme.fg-dim;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Section inherits VerticalLayout {
+    in property <string> title;
+    in property <string> note;
+    spacing: 6px;
+    Text {
+        text: root.title;
+        x: 4px;
+        color: Theme.fg-dim;
+        font-size: Theme.px(11px);
+        font-weight: 800;
+    }
+    Rectangle {
+        border-radius: 14px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.alpha(Theme.fg, 0.07);
+        clip: true;
+        height: rows.preferred-height;
+        animate background { duration: 300ms; }
+        rows := VerticalLayout {
+            @children
+        }
+    }
+    if root.note != "": Text {
+        text: root.note;
+        color: Theme.fg-dim;
+        opacity: 0.85;
+        font-size: Theme.px(10px);
+        wrap: word-wrap;
+    }
+}
+
+component Sep inherits Rectangle {
+    height: 1px;
+    background: Theme.alpha(Theme.fg, 0.07);
+}
+
+component ModeSelector inherits Rectangle {
+    in property <int> controller-index: -1;
+    in property <bool> controller-pressed;
+    width: 2 * 72px + 8px;
+    height: 28px + 8px;
+    border-radius: 11px;
+    background: Theme.alpha(Theme.fg, 0.06);
+    border-width: 1px;
+    border-color: Theme.alpha(Theme.fg, 0.07);
+    pill := Rectangle {
+        x: 4px + (SettingsApi.dark ? 0px : 72px);
+        y: 4px;
+        width: 72px;
+        height: 28px;
+        border-radius: 8px;
+        background: Theme.mix(Theme.surface-high, Theme.accent, 0.35);
+        border-width: root.controller-index < 0 ? 1px : 0px;
+        border-color: Theme.alpha(Theme.accent, 0.35);
+        animate x { duration: 200ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
+    }
+    for label[i] in ["Dark", "Light"]: Rectangle {
+        x: 4px + i * 72px;
+        y: 4px;
+        width: 72px;
+        height: 28px;
+        property <bool> active: (i == 0) == SettingsApi.dark;
+        property <bool> controller-focused: root.controller-index == i;
+        property <bool> down: mta.pressed || (self.controller-focused && root.controller-pressed);
+        border-radius: 8px;
+        background: self.down ? Theme.alpha(Theme.accent, 0.3) : transparent;
+        transform-scale: self.down ? 0.94 : 1;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        animate transform-scale, background { duration: 140ms; easing: Ease.standard; }
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: 6px;
+            border-width: parent.controller-focused ? 1.5px : 0px;
+            border-color: Theme.fg;
+        }
+        Text {
+            text: label;
+            font-size: Theme.px(13px);
+            font-weight: active ? 800 : 700;
+            color: active || mta.has-hover || parent.controller-focused ? Theme.fg : Theme.fg-dim;
+            animate color { duration: 160ms; }
+        }
+        mta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                if !active { SettingsApi.set-dark(i == 0); }
+            }
+        }
+    }
+}
+
+component Swatch inherits Rectangle {
+    in property <string> hex;
+    in property <color> fill;
+    in property <bool> selected;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
+    callback clicked();
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+    border-width: 2px;
+    border-color: controller-focused ? Theme.fg : selected ? Theme.alpha(Theme.fg, 0.45) : ta.has-hover ? Theme.alpha(Theme.fg, 0.28) : transparent;
+    animate border-color { duration: 140ms; }
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.fill;
+        transform-scale: ta.pressed || root.controller-pressed ? 0.85 : ta.has-hover || root.controller-focused ? 1.16 : 1;
+        animate transform-scale { duration: 200ms; easing: Ease.spring; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ColorPicker inherits Rectangle {
+    in property <int> controller-row: -1;
+    in property <int> controller-digit: -1;
+    in property <bool> controller-editing;
+    in property <bool> controller-pressed;
+    width: 260px;
+    height: col.preferred-height + 24px;
+    property <bool> dragging-sv;
+    property <bool> dragging-hue;
+    col := VerticalLayout {
+        x: 12px;
+        y: 12px;
+        width: 236px;
+        spacing: 12px;
+        sv := Rectangle {
+            height: 160px;
+            border-radius: 10px;
+            Rectangle {
+                border-radius: 10px;
+                clip: true;
+                background: SettingsApi.hsv-color(SettingsApi.hue, 1, 1);
+                Rectangle { background: @linear-gradient(90deg, #ffffffff 0%, #ffffff00 100%); }
+                Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000ff 100%); }
+                Rectangle {
+                    x: max(8px, min(parent.width - 8px, SettingsApi.sat * parent.width)) - 9.5px;
+                    y: max(8px, min(parent.height - 8px, (1 - SettingsApi.val) * parent.height)) - 9.5px;
+                    width: 19px;
+                    height: 19px;
+                    border-radius: 9.5px;
+                    border-width: 1px;
+                    border-color: #00000059;
+                    Rectangle {
+                        x: 1.5px;
+                        y: 1.5px;
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 8px;
+                        border-width: 3px;
+                        border-color: white;
+                        background: SettingsApi.hsv-color(SettingsApi.hue, SettingsApi.sat, SettingsApi.val);
+                    }
+                }
+            }
+            Rectangle {
+                x: -4px;
+                y: -4px;
+                width: parent.width + 8px;
+                height: parent.height + 8px;
+                border-radius: 14px;
+                border-width: root.controller-row == 0 ? (root.controller-editing ? 3px : 2px) : 0px;
+                border-color: root.controller-pressed ? Theme.accent : Theme.fg;
+            }
+            TouchArea {
+                mouse-cursor: crosshair;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        SettingsApi.sat = max(0, min(1, self.mouse-x / self.width));
+                        SettingsApi.val = max(0, min(1, 1 - self.mouse-y / self.height));
+                        SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, false);
+                    } else if e.kind == PointerEventKind.up {
+                        SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, true);
+                    }
+                }
+                moved => {
+                    SettingsApi.sat = max(0, min(1, self.mouse-x / self.width));
+                    SettingsApi.val = max(0, min(1, 1 - self.mouse-y / self.height));
+                    SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, false);
+                }
+            }
+        }
+        hue := Rectangle {
+            height: 22px;
+            Rectangle {
+                y: 3px;
+                height: 16px;
+                border-radius: 8px;
+                background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.67%, #00ff00 33.33%, #00ffff 50%, #0000ff 66.67%, #ff00ff 83.33%, #ff0000 100%);
+            }
+            Rectangle {
+                property <length> r: 10px;
+                x: max(r, min(parent.width - r, SettingsApi.hue * parent.width)) - r - 1.5px;
+                y: 11px - r - 1.5px;
+                width: 2 * r + 3px;
+                height: 2 * r + 3px;
+                border-radius: r + 1.5px;
+                border-width: 1px;
+                border-color: #00000059;
+                Rectangle {
+                    x: 1.5px;
+                    y: 1.5px;
+                    width: 2 * parent.r;
+                    height: 2 * parent.r;
+                    border-radius: parent.r;
+                    border-width: 3px;
+                    border-color: white;
+                    background: SettingsApi.hsv-color(SettingsApi.hue, 1, 1);
+                }
+            }
+            Rectangle {
+                x: -4px;
+                y: -5px;
+                width: parent.width + 8px;
+                height: parent.height + 10px;
+                border-radius: 12px;
+                border-width: root.controller-row == 1 ? (root.controller-editing ? 3px : 2px) : 0px;
+                border-color: root.controller-pressed ? Theme.accent : Theme.fg;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        SettingsApi.hue = max(0, min(1, self.mouse-x / self.width));
+                        SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, false);
+                    } else if e.kind == PointerEventKind.up {
+                        SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, true);
+                    }
+                }
+                moved => {
+                    SettingsApi.hue = max(0, min(1, self.mouse-x / self.width));
+                    SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, false);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                width: 34px;
+                height: 30px;
+                y: 1px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: #8080807a;
+                background: SettingsApi.hsv-color(SettingsApi.hue, SettingsApi.sat, SettingsApi.val);
+            }
+            Field {
+                controller-focused: root.controller-row == 2;
+                controller-digit: root.controller-digit;
+                h: 32px;
+                radius: 8px;
+                mono: true;
+                text: SettingsApi.hex-text;
+                placeholder: "#rrggbb";
+                bg: Theme.alpha(Theme.fg, 0.08);
+                bg-focus: Theme.alpha(Theme.accent, 0.12);
+                edited(t) => { SettingsApi.hex-text = t; SettingsApi.hex-entered(t); }
+                accepted(t) => { SettingsApi.hex-entered(t); }
+            }
+        }
+        if root.controller-row >= 0: Text {
+            text: root.controller-editing ? "A / Cross · Done" : "A / Cross · Adjust";
+            color: Theme.fg-dim;
+            font-size: Theme.px(11px);
+        }
+    }
+}
+
+component ControllerChoices inherits Rectangle {
+    in property <[string]> choices;
+    in property <int> selected;
+    in property <int> focused: -1;
+    in property <bool> pressed;
+    callback chosen(int);
+    height: 40px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.alpha(Theme.fg, 0.09);
+    background: Theme.alpha(Theme.fg, 0.045);
+
+    private property <length> cell: (self.width - 8px) / max(1, choices.length);
+    Rectangle {
+        x: 4px + root.selected * root.cell;
+        y: 4px;
+        width: root.cell;
+        height: 32px;
+        border-radius: 7px;
+        background: Theme.mix(Theme.surface-high, Theme.accent, 0.32);
+        animate x { duration: 230ms; easing: Ease.emphasized; }
+        animate background { duration: 180ms; easing: Ease.standard; }
+    }
+    for choice[i] in choices: Rectangle {
+        x: 4px + i * root.cell;
+        y: 4px;
+        width: root.cell;
+        height: 32px;
+        border-radius: 7px;
+        property <bool> down: choice-touch.pressed || (root.focused == i && root.pressed);
+        background: Theme.alpha(Theme.fg, self.down ? 0.13 : choice-touch.has-hover ? 0.07 : 0);
+        border-width: root.focused == i ? 1.5px : 0px;
+        border-color: Theme.fg;
+        transform-scale: self.down ? 0.95 : 1;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        animate transform-scale, background { duration: 160ms; easing: Ease.standard; }
+        accessible-role: button;
+        accessible-label: choice;
+        accessible-action-default => { root.chosen(i); }
+        forward-focus: keys;
+        Text {
+            text: choice;
+            color: root.selected == i || root.focused == i || choice-touch.has-hover || keys.has-focus ? Theme.fg : Theme.fg-dim;
+            font-size: Theme.px(12px);
+            font-weight: root.selected == i ? 700 : 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            animate color { duration: 150ms; }
+        }
+        keys := FocusScope {
+            width: 0px;
+            height: 0px;
+            key-pressed(e) => {
+                if e.text == Key.Return || e.text == Key.Space {
+                    if !e.repeat { root.chosen(i); }
+                    return accept;
+                }
+                reject
+            }
+        }
+        choice-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.chosen(i); }
+        }
+    }
+}
+
+component ControllerSection inherits Rectangle {
+    in property <int> focused-row: -1;
+    in property <int> focused-choice;
+    in property <bool> pressed;
+
+    VerticalLayout {
+        padding: 22px;
+        padding-top: 16px;
+        spacing: 15px;
+        alignment: start;
+        Text {
+            text: "Controller";
+            font-size: Theme.px(21px);
+            font-weight: 800;
+            color: Theme.fg;
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "Interface"; color: Theme.fg; font-size: Theme.px(13px); font-weight: 700; }
+            ControllerChoices {
+                choices: ["Default UI", "Controller UI", "Auto"];
+                selected: ControllerApi.mode;
+                focused: root.focused-row == 0 ? root.focused-choice : -1;
+                pressed: root.pressed;
+                chosen(index) => { ControllerApi.set-mode(index); }
+            }
+            Text {
+                text: ControllerApi.mode == 0 ? "Hide controller button hints."
+                    : ControllerApi.mode == 1 ? "Always show controller button hints."
+                    : "Show button hints for the most recent input device.";
+                color: Theme.fg-dim;
+                font-size: Theme.px(11px);
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "Button layout"; color: Theme.fg; font-size: Theme.px(13px); font-weight: 700; }
+            ControllerChoices {
+                choices: ["Auto", "Xbox", "PS4 / PS5", "Nintendo"];
+                selected: ControllerApi.layout;
+                focused: root.focused-row == 1 ? root.focused-choice : -1;
+                pressed: root.pressed;
+                chosen(index) => { ControllerApi.set-layout(index); }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 5px;
+                for glyph in [PadButton.south, PadButton.east, PadButton.west, PadButton.north]: PadHint {
+                    button: glyph;
+                    show: true;
+                }
+            }
+        }
+        Section {
+            title: "Connected controllers";
+            if ControllerApi.devices.length == 0: Row {
+                title: "No controllers connected";
+            }
+            if ControllerApi.devices.length > 0: ScrollBox {
+                height: min(120px, ControllerApi.devices.length * 40px);
+                content-height: ControllerApi.devices.length * 40px;
+                for device[i] in ControllerApi.devices: Rectangle {
+                    y: i * 40px;
+                    width: parent.width;
+                    height: 40px;
+                    Text {
+                        x: 14px;
+                        width: family.x - self.x - 12px;
+                        height: parent.height;
+                        text: device.name;
+                        vertical-alignment: center;
+                        color: Theme.fg;
+                        font-size: Theme.px(12px);
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    family := Text {
+                        x: parent.width - self.preferred-width - 14px;
+                        width: self.preferred-width;
+                        height: parent.height;
+                        text: device.layout == 0 ? "Gamepad" : ControllerApi.layout-name(device.layout);
+                        vertical-alignment: center;
+                        color: Theme.fg-dim;
+                        font-size: Theme.px(11px);
+                    }
+                    if i > 0: Sep { y: 0px; }
+                }
+            }
+        }
+    }
+}
+
+export component SettingsDialog inherits Rectangle {
+    in property <bool> shown;
+    in property <bool> controller-active;
+    in property <bool> controller-pressed;
+    private property <int> section: 0;
+    private property <int> page: SettingsApi.page;
+    private property <[int]> section-pages: [2, 0, 3, 1];
+    private property <bool> content-focused: false;
+    private property <int> content-row: 0;
+    private property <int> content-column: 0;
+    private property <bool> picker-open: SettingsApi.picker-open;
+    private property <int> picker-row: 0;
+    private property <int> picker-digit: 0;
+    private property <bool> picker-editing: false;
+    private property <bool> picker-dirty: false;
+
+    changed shown => {
+        root.reset-focus();
+    }
+    changed page => { if !root.controller-active { root.reset-focus(); } }
+    changed controller-active => {
+        if !root.controller-active { root.reset-focus(); }
+    }
+    changed picker-open => {
+        if !root.picker-open { root.finish-picker(); }
+    }
+
+    function reset-focus() {
+        root.section = SettingsApi.page == 0 ? 1 : SettingsApi.page == 3 ? 2 : SettingsApi.page == 1 ? 3 : 0;
+        root.content-focused = false;
+        root.content-row = 0;
+        root.content-column = 0;
+    }
+
+    function enter-section() {
+        SettingsApi.page = root.section-pages[root.section];
+        root.content-focused = true;
+        root.content-row = 0;
+        root.content-column = root.initial-choice(0);
+    }
+
+    pure function initial-choice(row: int) -> int {
+        return SettingsApi.page == 3 ? (row == 0 ? ControllerApi.mode : ControllerApi.layout)
+            : SettingsApi.page == 0 && row == 0 && !SettingsApi.dark ? 1 : 0;
+    }
+
+    pure function focused-row(page: int, row-index: int) -> bool {
+        return root.controller-active && root.content-focused && !root.picker-open
+            && SettingsApi.page == page && root.content-row == row-index;
+    }
+
+    public function move-selection(dx: int, dy: int) {
+        if root.picker-open && SettingsApi.page == 0 {
+            root.move-picker(dx, dy);
+        } else if !root.content-focused {
+            if dy != 0 { root.section = clamp(root.section + dy, 0, root.section-pages.length - 1); }
+            else if dx > 0 { root.enter-section(); }
+        } else if dy != 0 {
+            let max-row = SettingsApi.page == 2 ? 4 : SettingsApi.page == 0 ? 2 : SettingsApi.page == 3 ? 1 : 0;
+            let next-row = clamp(root.content-row + dy, 0, max-row);
+            if next-row != root.content-row {
+                root.content-row = next-row;
+                root.content-column = root.initial-choice(next-row);
+            }
+        } else if dx != 0 {
+            let max-cell = SettingsApi.page == 3 ? root.content-row + 2 : SettingsApi.page == 0
+                ? (root.content-row == 0 ? 1 : root.content-row == 1 ? max(0, SettingsApi.presets.length - 1) : 0) : 0;
+            if dx < 0 && root.content-column == 0 { root.content-focused = false; }
+            else { root.content-column = clamp(root.content-column + dx, 0, max-cell); }
+        }
+    }
+
+    public function accept-selection() {
+        if root.picker-open && SettingsApi.page == 0 {
+            if root.picker-editing { root.finish-picker(); }
+            else { root.picker-editing = true; }
+        } else if !root.content-focused {
+            root.enter-section();
+        } else if SettingsApi.page == 2 {
+            if root.content-row == 0 { SettingsApi.set-system-title-bar(!SettingsApi.system-title-bar); }
+            else if root.content-row == 1 { SettingsApi.set-hide-library-view-button(!SettingsApi.hide-library-view-button); }
+            else if root.content-row == 2 { SettingsApi.set-auto-update(!SettingsApi.auto-update); }
+            else if root.content-row == 3 { SettingsApi.set-show-changelog(!SettingsApi.show-changelog); }
+            else if SettingsApi.update-check != 1 { SettingsApi.check-updates(); }
+        } else if SettingsApi.page == 0 {
+            if root.content-row == 0 { SettingsApi.set-dark(root.content-column == 0); }
+            else if root.content-row == 1 && root.content-column < SettingsApi.presets.length { SettingsApi.pick-preset(SettingsApi.presets[root.content-column]); }
+            else if root.content-row == 2 {
+                root.picker-row = 0;
+                root.picker-digit = 0;
+                SettingsApi.picker-open = true;
+            }
+        } else if SettingsApi.page == 3 {
+            if root.content-row == 0 { ControllerApi.set-mode(root.content-column); }
+            else { ControllerApi.set-layout(root.content-column); }
+        } else {
+            SettingsApi.open-github();
+        }
+    }
+
+    function move-picker(dx: int, dy: int) {
+        if !root.picker-editing {
+            root.picker-row = clamp(root.picker-row + dy, 0, 2);
+        } else if root.picker-row == 2 {
+            if dx != 0 { root.picker-digit = clamp(root.picker-digit + dx, 0, 5); }
+            else if dy != 0 { SettingsApi.step-hex(root.picker-digit, -dy); }
+        } else if root.picker-row == 0 || dx != 0 {
+            if root.picker-row == 0 {
+                SettingsApi.sat = clamp(SettingsApi.sat + dx * 0.02, 0, 1);
+                SettingsApi.val = clamp(SettingsApi.val - dy * 0.02, 0, 1);
+            } else {
+                SettingsApi.hue = clamp(SettingsApi.hue + dx * 0.01, 0, 1);
+            }
+            root.picker-dirty = true;
+            SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, false);
+        }
+    }
+
+    function finish-picker() {
+        if root.picker-dirty {
+            SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, true);
+        }
+        root.picker-dirty = false;
+        root.picker-editing = false;
+    }
+
+    width: 700px;
+    height: 470px;
+    border-radius: 18px;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: Theme.alpha(Theme.fg, 0.08);
+    drop-shadow-blur: 48px;
+    drop-shadow-offset-y: 20px;
+    drop-shadow-color: #00000080;
+    clip: true;
+    opacity: shown ? 1 : 0;
+    transform-scale: shown ? 1 : 0.94;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate opacity { duration: shown ? 160ms : 120ms; easing: shown ? ease-out : cubic-bezier(0.3, 0, 0.8, 0.15); }
+    animate transform-scale { duration: shown ? 420ms : 140ms; easing: shown ? spring(0.22) : cubic-bezier(0.3, 0, 0.8, 0.15); }
+    animate background { duration: 300ms; }
+    visible: self.opacity > 0.01;
+
+    TouchArea { }
+    sidebar := Rectangle {
+        x: 0;
+        width: 168px;
+        background: Theme.surface;
+        animate background { duration: 300ms; }
+        Rectangle {
+            x: parent.width - 1px;
+            width: 1px;
+            background: Theme.alpha(Theme.fg, 0.07);
+        }
+        VerticalLayout {
+            padding: 12px;
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 2px;
+            alignment: start;
+            Text {
+                text: "Settings";
+                font-size: Theme.px(15px);
+                font-weight: 800;
+                color: Theme.fg;
+                x: 8px;
+                height: self.preferred-height + 10px;
+            }
+            NavButton {
+                controller-focused: root.controller-active && !root.content-focused && root.section == 0;
+                controller-pressed: root.controller-pressed && self.controller-focused;
+                text: "General";
+                icon: Icons.gear;
+                active: SettingsApi.page == 2;
+                clicked => { SettingsApi.page = 2; }
+            }
+            NavButton {
+                controller-focused: root.controller-active && !root.content-focused && root.section == 1;
+                controller-pressed: root.controller-pressed && self.controller-focused;
+                text: "Theme";
+                icon: Icons.contrast;
+                active: SettingsApi.page == 0;
+                clicked => { SettingsApi.page = 0; }
+            }
+            NavButton {
+                controller-focused: root.controller-active && !root.content-focused && root.section == 2;
+                controller-pressed: root.controller-pressed && self.controller-focused;
+                text: "Controller";
+                icon: Icons.controller;
+                active: SettingsApi.page == 3;
+                clicked => { SettingsApi.page = 3; }
+            }
+            NavButton {
+                controller-focused: root.controller-active && !root.content-focused && root.section == 3;
+                controller-pressed: root.controller-pressed && self.controller-focused;
+                text: "About";
+                icon: Icons.info;
+                active: SettingsApi.page == 1;
+                clicked => { SettingsApi.page = 1; }
+            }
+        }
+    }
+    close-btn := Rectangle {
+        x: parent.width - 40px;
+        y: 10px;
+        width: 30px;
+        height: 30px;
+        border-radius: 15px;
+        background: cta.has-hover ? Theme.alpha(Theme.fg, 0.1) : transparent;
+        animate background { duration: 150ms; }
+        Ico {
+            source: Icons.close;
+            size: 16px;
+            color: Theme.fg-dim;
+        }
+        PadHint {
+            button: PadButton.east;
+            x: -self.width - 4px;
+            y: (parent.height - self.height) / 2;
+        }
+        cta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { SettingsApi.close(); }
+        }
+    }
+
+    content := Rectangle {
+        x: sidebar.width;
+        width: parent.width - sidebar.width;
+        general-page := Rectangle {
+            opacity: SettingsApi.page == 2 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 160ms; }
+            VerticalLayout {
+                padding: 22px;
+                padding-top: 14px;
+                spacing: 12px;
+                alignment: start;
+                Text {
+                    text: "General";
+                    font-size: Theme.px(21px);
+                    font-weight: 800;
+                    color: Theme.fg;
+                }
+                Section {
+                    title: "Interface";
+                    Row {
+                        controller-focused: root.focused-row(2, 0);
+                        title: "Use system title bar";
+                        Switch {
+                            controller-focused: root.focused-row(2, 0);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
+                            accessible-role: switch;
+                            accessible-label: "Use system title bar";
+                            accessible-checked: SettingsApi.system-title-bar;
+                            accessible-action-default => { SettingsApi.set-system-title-bar(!SettingsApi.system-title-bar); }
+                            checked <=> SettingsApi.system-title-bar;
+                            toggled(on) => { SettingsApi.set-system-title-bar(on); }
+                        }
+                    }
+                    Sep { }
+                    Row {
+                        controller-focused: root.focused-row(2, 1);
+                        title: "Hide Game Library view button";
+                        Switch {
+                            controller-focused: root.focused-row(2, 1);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
+                            accessible-role: switch;
+                            accessible-label: "Hide Game Library view button";
+                            accessible-checked: SettingsApi.hide-library-view-button;
+                            accessible-action-default => { SettingsApi.set-hide-library-view-button(!SettingsApi.hide-library-view-button); }
+                            checked <=> SettingsApi.hide-library-view-button;
+                            toggled(on) => { SettingsApi.set-hide-library-view-button(on); }
+                        }
+                    }
+                }
+                Section {
+                    title: "Updates";
+                    Row {
+                        controller-focused: root.focused-row(2, 2);
+                        title: "Check for updates automatically";
+                        desc: "Look for a new version each time Mukyu Launcher starts";
+                        Switch {
+                            controller-focused: root.focused-row(2, 2);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
+                            checked: SettingsApi.auto-update;
+                            toggled(on) => { SettingsApi.set-auto-update(on); }
+                        }
+                    }
+                    Sep { }
+                    Row {
+                        controller-focused: root.focused-row(2, 3);
+                        title: "Show what's new after updating";
+                        desc: "Open the release notes the first time a new version starts";
+                        Switch {
+                            controller-focused: root.focused-row(2, 3);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
+                            checked: SettingsApi.show-changelog;
+                            toggled(on) => { SettingsApi.set-show-changelog(on); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    padding-left: 2px;
+                    HorizontalLayout {
+                        alignment: start;
+                        CheckUpdatesButton {
+                            controller-focused: root.focused-row(2, 4);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
+                        }
+                    }
+                    UpdateCheckStatus { }
+                }
+                Section {
+                    title: "thprac";
+                    Row {
+                        title: "Auto-inject thprac on launch";
+                        desc: SettingsApi.thprac-path == "" ? "No thprac chosen yet" : SettingsApi.thprac-path;
+                        Btn {
+                            text: "Choose thprac…";
+                            h: 32px;
+                            pad: 12px;
+                            font-size: Theme.px(11px);
+                            clicked => { SettingsApi.choose-thprac(); }
+                        }
+                        if SettingsApi.thprac-path != "" : Btn {
+                            text: "Clear";
+                            h: 32px;
+                            pad: 12px;
+                            font-size: Theme.px(11px);
+                            bg: Theme.alpha(Theme.fg, 0.07);
+                            bg-hover: Theme.alpha(Theme.fg, 0.14);
+                            clicked => { SettingsApi.clear-thprac(); }
+                        }
+                    }
+                }
+            }
+        }
+        theme-page := Rectangle {
+            opacity: SettingsApi.page == 0 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 160ms; }
+            VerticalLayout {
+                padding: 22px;
+                padding-top: 16px;
+                spacing: 16px;
+                alignment: start;
+                Text {
+                    text: "Theme";
+                    font-size: Theme.px(21px);
+                    font-weight: 800;
+                    color: Theme.fg;
+                }
+                Section {
+                    title: "Appearance";
+                    Row {
+                        title: "Mode";
+                        desc: "Dark or light launcher palette";
+                        ModeSelector {
+                            controller-index: root.focused-row(0, 0) ? root.content-column : -1;
+                            controller-pressed: root.controller-pressed && root.focused-row(0, 0);
+                        }
+                    }
+                }
+                accent-section := Section {
+                    title: "Accent color";
+                    note: "The Music tab keeps its own album-art palette.";
+                    Row {
+                        title: "Presets";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for p[i] in SettingsApi.presets: Swatch {
+                                hex: p;
+                                fill: SettingsApi.preset-colors[i];
+                                selected: SettingsApi.accent == p;
+                                controller-focused: root.focused-row(0, 1) && root.content-column == i;
+                                controller-pressed: root.controller-pressed && self.controller-focused;
+                                clicked => { SettingsApi.pick-preset(p); }
+                            }
+                        }
+                    }
+                    Sep { }
+                    Row {
+                        title: "Custom color";
+                        desc: "Pick any color with the picker";
+                        picker-btn := Rectangle {
+                            width: 48px;
+                            height: 30px;
+                            border-radius: 8px;
+                            property <bool> controller-focused: root.focused-row(0, 2);
+                            border-width: self.controller-focused ? 2px : 1px;
+                            border-color: self.controller-focused ? Theme.fg : pta.has-hover ? Theme.alpha(Theme.accent, 0.45) : Theme.alpha(Theme.fg, 0.12);
+                            background: Theme.alpha(Theme.fg, self.controller-focused ? 0.16 : 0.06);
+                            transform-scale: root.controller-pressed && self.controller-focused ? 0.94 : 1;
+                            transform-origin: { x: self.width / 2, y: self.height / 2 };
+                            animate transform-scale { duration: 140ms; easing: Ease.standard; }
+                            animate border-color { duration: 150ms; }
+                            Rectangle {
+                                width: 30px;
+                                height: 16px;
+                                border-radius: 5px;
+                                background: Theme.accent;
+                            }
+                            pta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { SettingsApi.picker-open = !SettingsApi.picker-open; }
+                            }
+                        }
+                    }
+                }
+            }
+            picker := Rectangle {
+                property <bool> shown: SettingsApi.picker-open && SettingsApi.page == 0;
+                x: parent.width - self.width - 84px;
+                y: parent.height - self.height - 16px + (shown ? 0px : 8px);
+                width: cp.width;
+                height: cp.height;
+                border-radius: 14px;
+                background: Theme.popover;
+                border-width: 1px;
+                border-color: Theme.alpha(Theme.fg, 0.10);
+                drop-shadow-blur: 28px;
+                drop-shadow-offset-y: 10px;
+                drop-shadow-color: #00000066;
+                opacity: shown ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity, y { duration: 220ms; easing: Ease.emphasized; }
+                TouchArea { }
+                cp := ColorPicker {
+                    controller-row: root.controller-active && root.picker-open ? root.picker-row : -1;
+                    controller-editing: root.picker-editing;
+                    controller-digit: root.picker-editing && root.picker-row == 2 ? root.picker-digit : -1;
+                    controller-pressed: root.controller-pressed;
+                }
+            }
+        }
+        ControllerSection {
+            opacity: SettingsApi.page == 3 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 160ms; }
+            focused-row: root.focused-row(3, 0) ? 0 : root.focused-row(3, 1) ? 1 : -1;
+            focused-choice: root.content-column;
+            pressed: root.controller-pressed;
+        }
+        about-page := Rectangle {
+            opacity: SettingsApi.page == 1 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 160ms; }
+            VerticalLayout {
+                padding: 22px;
+                padding-top: 16px;
+                spacing: 16px;
+                alignment: start;
+                Text {
+                    text: "About";
+                    font-size: Theme.px(21px);
+                    font-weight: 800;
+                    color: Theme.fg;
+                }
+                VerticalLayout {
+                    spacing: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    alignment: start;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.app-icon;
+                            width: 112px;
+                            height: 112px;
+                        }
+                    }
+                    Text {
+                        text: "Mukyu Launcher";
+                        horizontal-alignment: center;
+                        font-size: Theme.px(21px);
+                        font-weight: 800;
+                        color: Theme.fg;
+                    }
+                    if SettingsApi.version != "": Text {
+                        text: "Version " + SettingsApi.version;
+                        horizontal-alignment: center;
+                        font-size: Theme.px(11px);
+                        color: Theme.fg-dim;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Btn {
+                            h: 44px;
+                            pad: 24px;
+                            radius: 22px;
+                            text: "GitHub";
+                            controller-focused: root.focused-row(1, 0);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
+                            border: self.controller-focused ? Theme.fg : transparent;
+                            border-hover: self.border;
+                            has-icon: true;
+                            icon: Icons.github;
+                            icon-size: 22px;
+                            weight: 700;
+                            bg: Theme.accent;
+                            bg-hover: Theme.mix(Theme.accent, Theme.on-accent, 0.08);
+                            bg-pressed: Theme.mix(Theme.accent, Theme.on-accent, 0.16);
+                            fg: Theme.on-accent;
+                            clicked => { SettingsApi.open-github(); }
+                        }
+                    }
+                }
+                Section {
+                    title: "Build";
+                    Row {
+                        title: SettingsApi.build-title;
+                        desc: SettingsApi.build-arch;
+                    }
+                }
+            }
+        }
+    }
+}

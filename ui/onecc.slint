@@ -1,0 +1,1212 @@
+import { Theme, Ease, Icons } from "theme.slint";
+import { Ico, ScrollBox, Field, IconBtn } from "widgets.slint";
+
+export struct OneccCell {
+    text: string,
+    // 0 = empty, 1 = full clear ("1CC"), 2 = custom note
+    tone: int,
+}
+
+export struct OneccRow {
+    name: string,
+    cells: [OneccCell],
+}
+
+export struct OneccGame {
+    key: string,
+    title: string,
+    row-label: string,
+    columns: [string],
+    rows: [OneccRow],
+    cleared: int,
+    total: int,
+    extra-span: int,
+    collapsed: bool,
+}
+
+export struct OneccSuggestion {
+    key: string,
+    title: string,
+    shot: string,
+    difficulty: string,
+    pinned: bool,
+}
+
+export struct OneccPinned {
+    key: string,
+    title: string,
+    shot: string,
+    difficulty: string,
+    done: bool,
+}
+
+export struct ExportGame {
+    key: string,
+    title: string,
+    cleared: int,
+    total: int,
+    selected: bool,
+}
+
+export global ExportApi {
+    in-out property <bool> open: false;
+    in-out property <[ExportGame]> games;
+    in-out property <int> selected-count: 0;
+    callback toggle(string);
+    callback select-all(bool);
+    callback confirm();
+    callback cancel();
+}
+
+export global OneccApi {
+    in-out property <[OneccGame]> games;
+    in-out property <[OneccSuggestion]> suggestions;
+    in-out property <[OneccPinned]> pinned-goal;
+    in-out property <string> suggestion-filter: "All";
+    in-out property <int> hidden-suggestions: 0;
+    // Which cell is currently being typed into (-1 = none).
+    in-out property <int> edit-game: -1;
+    in-out property <int> edit-row: -1;
+    in-out property <int> edit-col: -1;
+    // Keyboard selection (-1 = none).
+    in-out property <int> selected-game: -1;
+    in-out property <int> selected-row: -1;
+    in-out property <int> selected-col: -1;
+    // Cell to scroll to after a suggestion click (indexes into the visible list).
+    in-out property <int> jump-game: -1;
+    in-out property <int> jump-row: -1;
+    in-out property <int> jump-col: -1;
+    in-out property <int> jump-tick: 0;
+    // 0 = all, 1 = in progress, 2 = completed, 3 = not started.
+    in-out property <int> filter: 0;
+    in-out property <string> search;
+    // Summary across every game, independent of the active filter.
+    in-out property <int> total-cleared: 0;
+    in-out property <int> total-cells: 0;
+    in-out property <int> games-complete: 0;
+    in-out property <int> total-games: 0;
+    in-out property <bool> can-undo-import: false;
+    callback set-cell-text(int, int, int, string);
+    callback move-selection(int, int);
+    callback accept-selection();
+    callback toggle-game(int);
+    callback set-all-collapsed(bool);
+    callback filter-changed(int);
+    callback search-changed(string);
+    callback suggestion-clicked(string, string, string);
+    callback pin-suggestion(string, string, string);
+    callback unpin-goal();
+    callback suggestion-hidden(string, string, string);
+    callback reset-hidden-suggestions();
+    callback suggestion-filter-changed(string);
+    callback import-score();
+    callback import-all-scores();
+    callback undo-import();
+    callback export-open();
+    public function end-edit() {
+        edit-game = -1;
+        edit-row = -1;
+        edit-col = -1;
+    }
+}
+
+global OneccStyle {
+    pure public function difficulty-color(name: string) -> color {
+        if name == "Easy" { return #4aa8ff; }
+        if name == "Normal" { return #49dc7b; }
+        if name == "Hard" { return #f7b24f; }
+        if name == "Lunatic" { return #ff5c72; }
+        if name == "Extra" { return #bd8cff; }
+        if name == "Phantasm" { return #f58bd8; }
+        return #cbbbc8;
+    }
+}
+
+component OneccHeaderCell inherits Rectangle {
+    in property <string> label;
+    in property <bool> is-name: false;
+    in property <bool> wrap: false;
+    height: 30px;
+    border-radius: 8px;
+    background: root.is-name ? transparent : Theme.alpha(OneccStyle.difficulty-color(root.label), 0.16);
+    Text {
+        x: root.is-name ? 12px : 2px;
+        width: parent.width - (root.is-name ? 12px : 4px);
+        height: parent.height;
+        text: root.label;
+        font-size: Theme.base * (root.wrap ? 0.68 : 0.86);
+        font-weight: 700;
+        letter-spacing: root.is-name ? 0.4px : 0px;
+        color: root.is-name ? Theme.alpha(Theme.fg, 0.5) : OneccStyle.difficulty-color(root.label);
+        vertical-alignment: center;
+        horizontal-alignment: root.is-name ? start : center;
+        wrap: root.wrap ? word-wrap : no-wrap;
+        overflow: elide;
+    }
+}
+
+component OneccCellView inherits Rectangle {
+    in property <OneccCell> cell;
+    in property <int> game-index;
+    in property <int> row-index;
+    in property <int> col-index;
+    in property <bool> interactive: true;
+    callback reveal(length, length);
+
+    private property <bool> filled: cell.text != "";
+    // 1 = 1CC (accent), 3 = other clear term such as NM / NB / NMNB (gold).
+    private property <bool> clear: cell.tone == 1;
+    private property <bool> feat: cell.tone == 3;
+    private property <bool> lit: root.clear || root.feat;
+    private property <bool> editing: root.interactive && OneccApi.edit-game == root.game-index
+        && OneccApi.edit-row == root.row-index && OneccApi.edit-col == root.col-index;
+    private property <bool> selected: root.interactive && OneccApi.selected-game == root.game-index
+        && OneccApi.selected-row == root.row-index && OneccApi.selected-col == root.col-index;
+    private property <bool> hot: ta.has-hover && root.interactive && !root.editing;
+    private property <string> draft: cell.text;
+
+    changed editing => {
+        if root.editing { root.draft = root.cell.text; }
+    }
+    changed selected => {
+        if root.selected { root.reveal(root.absolute-position.y, root.height); }
+    }
+
+    function begin-edit() {
+        OneccApi.selected-game = root.game-index;
+        OneccApi.selected-row = root.row-index;
+        OneccApi.selected-col = root.col-index;
+        OneccApi.edit-game = root.game-index;
+        OneccApi.edit-row = root.row-index;
+        OneccApi.edit-col = root.col-index;
+    }
+
+    accessible-role: button;
+    accessible-label: cell.text == "" ? "Empty clear" : cell.text;
+    accessible-enabled: root.interactive;
+    accessible-action-default => { if root.interactive { root.begin-edit(); } }
+
+    border-radius: 8px;
+    border-width: (root.lit || root.editing || root.selected) ? 1px : 0px;
+    border-color: root.editing
+        ? Theme.accent
+        : root.selected
+            ? Theme.alpha(Theme.accent, 0.9)
+            : root.clear
+                ? Theme.alpha(Theme.accent, root.hot ? 0.85 : 0.5)
+                : Theme.alpha(#f0b84a, root.hot ? 0.85 : 0.5);
+    background: root.editing
+        ? Theme.alpha(Theme.accent, 0.22)
+        : root.selected
+            ? Theme.alpha(Theme.accent, 0.14)
+            : !root.filled
+                ? Theme.alpha(Theme.fg, root.hot ? 0.075 : 0.03)
+                : root.clear
+                    ? Theme.alpha(Theme.accent, root.hot ? 0.30 : 0.19)
+                    : root.feat
+                        ? Theme.alpha(#f0b84a, root.hot ? 0.28 : 0.17)
+                        : Theme.alpha(Theme.fg, root.hot ? 0.15 : 0.085);
+    transform-scale: ta.pressed ? 0.94 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate background, border-color { duration: 150ms; easing: Ease.standard; }
+    animate transform-scale { duration: ta.pressed ? 80ms : 240ms; easing: ta.pressed ? ease-out : Ease.spring; }
+
+    Text {
+        visible: !root.editing;
+        x: 2px;
+        width: parent.width - 4px;
+        height: parent.height;
+        text: root.cell.text;
+        font-size: root.clear ? Theme.base * 1.02 : root.feat ? Theme.base * 0.96 : Theme.base * 0.9;
+        font-weight: root.lit ? 800 : 600;
+        letter-spacing: root.lit ? 0.2px : 0px;
+        color: root.clear
+            ? Theme.mix(Theme.accent, white, 0.32)
+            : root.feat
+                ? Theme.mix(#f0b84a, white, 0.28)
+                : Theme.alpha(Theme.fg, 0.86);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if root.editing: TextInput {
+        x: 2px;
+        width: parent.width - 4px;
+        height: parent.height;
+        text <=> root.draft;
+        single-line: true;
+        font-size: Theme.base * 0.9;
+        font-weight: 600;
+        color: Theme.fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        selection-background-color: Theme.alpha(Theme.accent, 0.45);
+        selection-foreground-color: Theme.fg;
+        init => {
+            self.focus();
+            self.select-all();
+        }
+        edited => { OneccApi.set-cell-text(root.game-index, root.row-index, root.col-index, self.text); }
+        accepted => { OneccApi.end-edit(); }
+        changed has-focus => { if !self.has-focus { OneccApi.end-edit(); } }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                OneccApi.end-edit();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    ta := TouchArea {
+        visible: !root.editing;
+        enabled: root.interactive;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                OneccApi.selected-game = root.game-index;
+                OneccApi.selected-row = root.row-index;
+                OneccApi.selected-col = root.col-index;
+                OneccApi.set-cell-text(root.game-index, root.row-index, root.col-index, root.clear ? "" : "1CC");
+                OneccApi.end-edit();
+            }
+        }
+        clicked => { root.begin-edit(); }
+    }
+}
+
+component OneccGameCard inherits Rectangle {
+    in property <OneccGame> game;
+    in property <int> game-index;
+    callback reveal(length, length);
+
+    in property <int> jump-tick: OneccApi.jump-tick;
+    changed jump-tick => {
+        if OneccApi.jump-game == root.game-index {
+            jump-timer.start();
+            jump-timer.restart();
+        }
+    }
+    init => {
+        if OneccApi.jump-game == root.game-index {
+            jump-timer.start();
+            jump-timer.restart();
+        }
+    }
+    jump-timer := Timer {
+        interval: 70ms;
+        running: false;
+        triggered => {
+            self.stop();
+            if OneccApi.jump-game == root.game-index && !root.game.collapsed && OneccApi.jump-row >= 0 {
+                let row = OneccApi.jump-row;
+                let span = root.weird-extra-span > 1 && OneccApi.jump-col == root.cols - 1 ? root.weird-extra-span : 1;
+                let top = root.absolute-position.y + 44px + 12px + root.head-h + root.name-gap
+                    + row * (root.row-h + root.row-gap);
+                root.reveal(top, span * root.row-h + (span - 1) * root.row-gap);
+            }
+        }
+    }
+
+    private property <length> card-pad: 14px;
+    private property <int> cols: max(1, game.columns.length);
+    private property <int> weird-extra-span: game.extra-span;
+    private property <bool> merged-extra: root.weird-extra-span > 1 && root.cols > 1;
+    private property <bool> dense: root.cols >= 18;
+    private property <length> name-w: root.dense ? 140px : 220px;
+    private property <length> name-gap: 6px;
+    private property <length> col-gap: root.dense ? 3px : 4px;
+    private property <length> head-h: root.dense ? 42px : 30px;
+    private property <length> row-h: 34px;
+    private property <length> row-gap: 4px;
+    private property <int> row-count: game.rows.length;
+    private property <float> progress: game.total > 0 ? game.cleared / game.total : 0;
+    private property <length> cell-w: max(root.dense ? 42px : 64px,
+        (card.width - 2 * root.card-pad - root.name-w - root.name-gap - (root.cols - 1) * root.col-gap) / root.cols);
+
+    preferred-height: column.preferred-height;
+    // Cards keep their content height inside the page layout instead of
+    // growing into the free space of the scroll area.
+    vertical-stretch: 0;
+
+    card := Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.alpha(Theme.fg, 0.08);
+        background: Theme.alpha(Theme.fg, 0.035);
+        clip: true;
+
+        column := VerticalLayout {
+            spacing: 0px;
+            padding-left: 0px;
+            padding-right: 0px;
+            padding-top: 0px;
+            padding-bottom: 0px;
+
+            title-bar := Rectangle {
+                height: 44px;
+                horizontal-stretch: 1;
+                background: Theme.alpha(Theme.accent, header-ta.has-hover ? 0.21 : 0.15);
+                animate background { duration: 140ms; }
+
+                header-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: root.game.collapsed ? "Expand " + root.game.title : "Collapse " + root.game.title;
+                    accessible-action-default => { OneccApi.toggle-game(root.game-index); }
+                    clicked => {
+                        OneccApi.end-edit();
+                        OneccApi.toggle-game(root.game-index);
+                    }
+                }
+
+                Rectangle {
+                    x: 16px;
+                    y: (parent.height - self.height) / 2;
+                    width: 4px;
+                    height: 16px;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+                title := Text {
+                    x: 28px;
+                    width: parent.width - self.x - count-text.width - 70px;
+                    height: parent.height;
+                    text: root.game.title;
+                    font-size: Theme.base * 1.12;
+                    font-weight: 700;
+                    color: Theme.fg;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                chevron := Ico {
+                    x: count-text.x - self.width - 10px;
+                    y: (parent.height - self.height) / 2;
+                    source: Icons.chevron-down;
+                    size: 16px;
+                    color: Theme.alpha(Theme.fg, 0.55);
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-rotation: root.game.collapsed ? -90deg : 0deg;
+                    animate transform-rotation { duration: 200ms; easing: Ease.standard; }
+                }
+                count-text := Text {
+                    x: parent.width - self.width - 18px;
+                    width: self.preferred-width;
+                    height: parent.height;
+                    text: root.game.cleared + " / " + root.game.total;
+                    font-size: Theme.base * 0.92;
+                    font-weight: 700;
+                    color: root.game.cleared > 0 ? Theme.accent : Theme.alpha(Theme.fg, 0.45);
+                    vertical-alignment: center;
+                    horizontal-alignment: end;
+                    animate color { duration: 200ms; }
+                }
+                if root.game.cleared > 0: Rectangle {
+                    x: 0px;
+                    y: parent.height - self.height;
+                    height: 3px;
+                    width: parent.width * root.progress;
+                    border-radius: 1.5px;
+                    background: Theme.accent;
+                    animate width { duration: 280ms; easing: Ease.standard; }
+                }
+            }
+
+            body-wrap := Rectangle {
+                // A folded card hides its body and keeps no space for it, so
+                // the title bar sits on the card edge and the rows are never
+                // squeezed into a clipped band.
+                visible: !root.game.collapsed;
+                height: root.game.collapsed ? 0px : body.preferred-height;
+                vertical-stretch: 0;
+                clip: true;
+
+                body := VerticalLayout {
+                    padding-left: root.card-pad;
+                    padding-right: root.card-pad;
+                    padding-top: 12px;
+                    padding-bottom: 14px;
+                    spacing: 0px;
+                    alignment: start;
+
+                    grid := Rectangle {
+                        height: root.head-h + root.name-gap
+                            + root.row-count * (root.row-h + root.row-gap) - (root.row-count > 0 ? root.row-gap : 0px);
+                        horizontal-stretch: 1;
+
+                        OneccHeaderCell {
+                            x: 0px;
+                            y: 0px;
+                            width: root.name-w;
+                            height: root.head-h;
+                            label: root.game.row-label;
+                            is-name: true;
+                        }
+                        for heading[j] in root.game.columns: OneccHeaderCell {
+                            x: root.name-w + root.name-gap + j * (root.cell-w + root.col-gap);
+                            y: 0px;
+                            width: root.cell-w;
+                            height: root.head-h;
+                            label: heading;
+                            wrap: root.dense;
+                        }
+
+                        for row[i] in root.game.rows: Rectangle {
+                            property <int> row-index: i;
+                            x: 0px;
+                            y: root.head-h + root.name-gap + i * (root.row-h + root.row-gap);
+                            width: parent.width;
+                            height: root.row-h;
+                            background: mod(i, 2) == 1 ? Theme.alpha(Theme.fg, 0.022) : transparent;
+                            border-radius: 8px;
+
+                            Text {
+                                x: 12px;
+                                width: root.name-w - 18px;
+                                height: parent.height;
+                                text: row.name;
+                                font-size: Theme.base * 0.95;
+                                font-weight: 600;
+                                color: Theme.alpha(Theme.fg, 0.92);
+                                vertical-alignment: center;
+                                horizontal-alignment: start;
+                                overflow: elide;
+                            }
+                            for entry[j] in row.cells: OneccCellView {
+                                visible: !(root.merged-extra && j == root.cols - 1);
+                                x: root.name-w + root.name-gap + j * (root.cell-w + root.col-gap);
+                                y: 0px;
+                                width: root.cell-w;
+                                height: root.row-h;
+                                cell: entry;
+                                game-index: root.game-index;
+                                row-index: parent.row-index;
+                                col-index: j;
+                                reveal(y, h) => { root.reveal(y, h); }
+                            }
+                        }
+                        for entry[i] in root.game.rows: OneccCellView {
+                            visible: root.merged-extra && mod(i, root.weird-extra-span) == 0;
+                            x: root.name-w + root.name-gap + (root.cols - 1) * (root.cell-w + root.col-gap);
+                            y: root.head-h + root.name-gap + i * (root.row-h + root.row-gap);
+                            width: root.cell-w;
+                            height: root.weird-extra-span * root.row-h + (root.weird-extra-span - 1) * root.row-gap;
+                            cell: entry.cells[root.cols - 1];
+                            game-index: root.game-index;
+                            row-index: i;
+                            col-index: root.cols - 1;
+                            reveal(y, h) => { root.reveal(y, h); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component OneccChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    private property <bool> hot: root.enabled && ta.has-hover;
+
+    horizontal-stretch: 0;
+    width: label-text.preferred-width + 26px;
+    height: 34px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: root.active ? Theme.alpha(Theme.accent, 0.45) : root.hot ? Theme.alpha(Theme.fg, 0.2) : Theme.alpha(Theme.fg, 0.08);
+    background: root.active ? Theme.alpha(Theme.accent, 0.2) : root.hot ? Theme.alpha(Theme.fg, 0.09) : Theme.alpha(Theme.fg, 0.035);
+    opacity: root.enabled ? 1 : 0.45;
+    animate background, border-color { duration: 150ms; }
+    label-text := Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        font-size: Theme.base * 0.86;
+        font-weight: root.active ? 700 : 600;
+        color: root.active ? Theme.accent : Theme.alpha(Theme.fg, root.hot ? 0.92 : 0.65);
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component OneccDiffChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+    private property <bool> hot: ta.has-hover;
+    private property <color> tone: root.label == "All" || root.label == "Reset hidden (" + OneccApi.hidden-suggestions + ")"
+        ? Theme.accent : OneccStyle.difficulty-color(root.label);
+
+    width: label-text.preferred-width + 18px;
+    height: 24px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: root.active ? Theme.alpha(root.tone, 0.65) : root.hot ? Theme.alpha(Theme.fg, 0.18) : Theme.alpha(Theme.fg, 0.08);
+    background: root.active ? Theme.alpha(root.tone, 0.26) : root.hot ? Theme.alpha(Theme.fg, 0.08) : Theme.alpha(Theme.fg, 0.035);
+    animate background, border-color { duration: 140ms; }
+    label-text := Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        font-size: Theme.base * 0.72;
+        font-weight: root.active ? 700 : 600;
+        color: root.active ? Theme.mix(root.tone, white, 0.12) : Theme.alpha(Theme.fg, root.hot ? 0.9 : 0.62);
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component OneccAccentButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    private property <bool> hot: root.enabled && ta.has-hover;
+
+    width: label-text.preferred-width + 30px;
+    height: 34px;
+    border-radius: 10px;
+    background: root.enabled
+        ? (ta.pressed ? Theme.accent-hover : root.hot ? Theme.accent-hover : Theme.accent)
+        : Theme.alpha(Theme.fg, 0.12);
+    opacity: root.enabled ? 1 : 0.55;
+    animate background { duration: 140ms; }
+    label-text := Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        font-size: Theme.base * 0.86;
+        font-weight: 700;
+        color: root.enabled ? Theme.on-accent : Theme.alpha(Theme.fg, 0.5);
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component OneccPinnedGoal inherits Rectangle {
+    horizontal-stretch: 1;
+    preferred-height: panel.preferred-height;
+    vertical-stretch: 0;
+
+    panel := Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.alpha(Theme.accent, 0.28);
+        background: Theme.alpha(Theme.accent, 0.07);
+
+        col := VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            alignment: start;
+
+            for goal in OneccApi.pinned-goal: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    height: 22px;
+                    spacing: 8px;
+                    alignment: start;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 4px;
+                        height: 14px;
+                        border-radius: 2px;
+                        background: Theme.accent;
+                    }
+                    Text {
+                        text: goal.done ? "Goal reached" : "Pinned goal";
+                        font-size: Theme.base * 1.02;
+                        font-weight: 700;
+                        color: Theme.fg;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: goal.done ? "Pinned at the top of Clears" : "Kept at the top of Clears";
+                        font-size: Theme.base * 0.82;
+                        font-weight: 500;
+                        color: Theme.alpha(Theme.fg, 0.45);
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+
+                Rectangle {
+                    property <bool> row-hot: row-ta.has-hover;
+                    height: 40px;
+                    horizontal-stretch: 1;
+                    border-radius: 10px;
+                    background: row-hot ? Theme.alpha(Theme.fg, 0.08) : Theme.alpha(Theme.fg, 0.03);
+                    border-width: 1px;
+                    border-color: row-hot ? Theme.alpha(Theme.accent, 0.35) : Theme.alpha(Theme.fg, 0.07);
+
+                    Ico {
+                        x: 12px;
+                        y: (parent.height - self.height) / 2;
+                        source: Icons.star;
+                        size: 16px;
+                        color: Theme.accent;
+                    }
+                    Text {
+                        x: 38px;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width - pill.width - 128px;
+                        height: 20px;
+                        text: goal.title + "  ·  " + goal.shot;
+                        font-size: Theme.base * 0.94;
+                        font-weight: 600;
+                        color: Theme.alpha(Theme.fg, 0.94);
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    pill := Rectangle {
+                        x: parent.width - self.width - 80px;
+                        y: (parent.height - self.height) / 2;
+                        width: diff-label.preferred-width + 22px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: Theme.alpha(OneccStyle.difficulty-color(goal.difficulty), 0.28);
+                        border-width: 1px;
+                        border-color: Theme.alpha(OneccStyle.difficulty-color(goal.difficulty), 0.65);
+                        diff-label := Text {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            text: goal.difficulty;
+                            font-size: Theme.base * 0.8;
+                            font-weight: 700;
+                            color: Theme.mix(OneccStyle.difficulty-color(goal.difficulty), white, 0.12);
+                        }
+                    }
+                    row-ta := TouchArea {
+                        x: 0;
+                        y: 0;
+                        width: parent.width - 80px;
+                        height: parent.height;
+                        mouse-cursor: pointer;
+                        clicked => { OneccApi.suggestion-clicked(goal.key, goal.shot, goal.difficulty); }
+                    }
+                    unpin := Rectangle {
+                        x: parent.width - self.width - 10px;
+                        y: (parent.height - self.height) / 2;
+                        width: 62px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: unpin-ta.has-hover ? Theme.alpha(Theme.fg, 0.13) : Theme.alpha(Theme.fg, 0.05);
+                        border-width: 1px;
+                        border-color: Theme.alpha(Theme.fg, 0.12);
+                        Text {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            text: "Unpin";
+                            font-size: Theme.base * 0.78;
+                            font-weight: 700;
+                            color: Theme.alpha(Theme.fg, 0.75);
+                        }
+                        unpin-ta := TouchArea {
+                            width: parent.width;
+                            height: parent.height;
+                            mouse-cursor: pointer;
+                            clicked => { OneccApi.unpin-goal(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component OneccSuggestions inherits Rectangle {
+    horizontal-stretch: 1;
+    preferred-height: panel.preferred-height;
+    vertical-stretch: 0;
+    private property <[string]> diff-filters: ["All", "Easy", "Normal", "Hard", "Lunatic", "Extra", "Phantasm"];
+
+    panel := Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.alpha(Theme.fg, 0.08);
+        background: Theme.alpha(Theme.fg, 0.035);
+
+        col := VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            alignment: start;
+
+            HorizontalLayout {
+                height: 26px;
+                spacing: 5px;
+                alignment: start;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 4px;
+                    height: 14px;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+                Text {
+                    text: "Next clears";
+                    font-size: Theme.base * 1.02;
+                    font-weight: 700;
+                    color: Theme.fg;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "Ideas from your table";
+                    font-size: Theme.base * 0.82;
+                    font-weight: 500;
+                    color: Theme.alpha(Theme.fg, 0.45);
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                for label[i] in root.diff-filters: OneccDiffChip {
+                    label: label;
+                    active: OneccApi.suggestion-filter == label;
+                    clicked => { OneccApi.suggestion-filter-changed(label); }
+                }
+                if OneccApi.hidden-suggestions > 0: OneccDiffChip {
+                    label: "Reset hidden (" + OneccApi.hidden-suggestions + ")";
+                    clicked => { OneccApi.reset-hidden-suggestions(); }
+                }
+            }
+
+            if OneccApi.suggestions.length == 0: Text {
+                text: OneccApi.suggestion-filter != "All"
+                    ? "No " + OneccApi.suggestion-filter + " suggestions right now."
+                    : (OneccApi.total-cleared == 0
+                        ? "Mark a few clears and next-clear ideas will appear here."
+                        : (OneccApi.hidden-suggestions > 0
+                            ? "No more ideas. Use Reset hidden to show hidden suggestions."
+                            : "No missing neighbours to suggest yet."));
+                font-size: Theme.base * 0.9;
+                font-weight: 500;
+                color: Theme.alpha(Theme.fg, 0.5);
+            }
+
+            for suggestion[i] in OneccApi.suggestions: Rectangle {
+                property <bool> row-hot: row-ta.has-hover;
+                height: 40px;
+                horizontal-stretch: 1;
+                border-radius: 10px;
+                background: row-hot ? Theme.alpha(Theme.accent, 0.12) : Theme.alpha(Theme.fg, 0.03);
+                border-width: 1px;
+                border-color: row-hot ? Theme.alpha(Theme.accent, 0.35) : Theme.alpha(Theme.fg, 0.06);
+                animate background, border-color { duration: 140ms; }
+
+                Text {
+                    x: 12px;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width - pill.width - 92px;
+                    height: 20px;
+                    text: suggestion.title + "  ·  " + suggestion.shot;
+                    font-size: Theme.base * 0.94;
+                    font-weight: 600;
+                    color: Theme.alpha(Theme.fg, 0.94);
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                pill := Rectangle {
+                    x: parent.width - self.width - 70px;
+                    y: (parent.height - self.height) / 2;
+                    width: diff-label.preferred-width + 22px;
+                    height: 26px;
+                    border-radius: 8px;
+                    background: Theme.alpha(OneccStyle.difficulty-color(suggestion.difficulty), 0.28);
+                    border-width: 1px;
+                    border-color: Theme.alpha(OneccStyle.difficulty-color(suggestion.difficulty), 0.65);
+                    diff-label := Text {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        text: suggestion.difficulty;
+                        font-size: Theme.base * 0.8;
+                        font-weight: 700;
+                        color: Theme.mix(OneccStyle.difficulty-color(suggestion.difficulty), white, 0.12);
+                    }
+                }
+                row-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: "Open " + suggestion.title + " " + suggestion.shot + " " + suggestion.difficulty;
+                    accessible-action-default => {
+                        OneccApi.end-edit();
+                        OneccApi.suggestion-clicked(suggestion.key, suggestion.shot, suggestion.difficulty);
+                    }
+                    clicked => {
+                        OneccApi.end-edit();
+                        OneccApi.suggestion-clicked(suggestion.key, suggestion.shot, suggestion.difficulty);
+                    }
+                }
+                IconBtn {
+                    x: parent.width - 62px;
+                    y: 7px;
+                    size: 26px;
+                    icon-size: 15px;
+                    icon: suggestion.pinned ? Icons.star : Icons.star-outline;
+                    checked: suggestion.pinned;
+                    fg: Theme.alpha(Theme.fg, 0.5);
+                    fg-hover: Theme.fg;
+                    clicked => { OneccApi.pin-suggestion(suggestion.key, suggestion.shot, suggestion.difficulty); }
+                }
+                IconBtn {
+                    x: parent.width - 34px;
+                    y: 7px;
+                    size: 26px;
+                    icon-size: 14px;
+                    icon: Icons.close;
+                    fg: Theme.alpha(Theme.fg, 0.45);
+                    fg-hover: Theme.fg;
+                    clicked => { OneccApi.suggestion-hidden(suggestion.key, suggestion.shot, suggestion.difficulty); }
+                }
+            }
+        }
+    }
+}
+
+export component OneccPage inherits Rectangle {
+    in property <bool> enabled: true;
+    background: Theme.bg;
+    animate background { duration: 300ms; }
+
+    private property <length> side-pad: 30px;
+    private property <length> toolbar-y: header.y + header.preferred-height + 10px;
+    private property <length> content-top: toolbar.y + 34px + 12px;
+
+    function reveal(y: length, height: length) {
+        let local = y - scroller.absolute-position.y + scroller.offset;
+        scroller.reveal-range(local - 8px, local + height + 8px);
+    }
+
+    page-dismiss := TouchArea {
+        width: root.width;
+        height: root.height;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && OneccApi.edit-game >= 0 { OneccApi.end-edit(); }
+        }
+    }
+
+    header := Text {
+        x: root.side-pad;
+        y: 12px;
+        text: "Clears";
+        font-size: Theme.base * 2.2;
+        font-weight: 800;
+        color: Theme.fg;
+        animate color { duration: 300ms; }
+    }
+
+    stats := Text {
+        x: header.x + header.preferred-width + 16px;
+        y: header.y + (header.preferred-height - self.height) / 2 + 2px;
+        text: OneccApi.total-cleared + " / " + OneccApi.total-cells + " cleared   ·   " + OneccApi.games-complete + " / " + OneccApi.total-games + " complete";
+        font-size: Theme.base * 0.9;
+        font-weight: 600;
+        color: Theme.alpha(Theme.fg, 0.55);
+        animate color { duration: 300ms; }
+    }
+
+    OneccChip {
+        x: stats.x + stats.preferred-width + 18px;
+        y: header.y + (header.preferred-height - self.height) / 2;
+        label: "Undo last import";
+        enabled: OneccApi.can-undo-import;
+        clicked => { OneccApi.end-edit(); OneccApi.undo-import(); }
+    }
+
+    hint := Text {
+        x: root.width - self.preferred-width - root.side-pad - 4px;
+        y: header.y + (header.preferred-height - self.height) / 2 + 2px;
+        text: "1CC / NM / NB / NMNB / NN / NNN light up  ·  Right-click toggles 1CC / clear  ·  Arrows move";
+        font-size: Theme.base * 0.86;
+        font-weight: 500;
+        color: Theme.alpha(Theme.fg, 0.45);
+    }
+
+    toolbar := HorizontalLayout {
+        x: root.side-pad;
+        y: root.toolbar-y;
+        width: root.width - 2 * root.side-pad;
+        height: 34px;
+        spacing: 8px;
+        alignment: start;
+
+        OneccChip {
+            label: "All";
+            active: OneccApi.filter == 0;
+            clicked => { OneccApi.end-edit(); OneccApi.filter-changed(0); }
+        }
+        OneccChip {
+            label: "In progress";
+            active: OneccApi.filter == 1;
+            clicked => { OneccApi.end-edit(); OneccApi.filter-changed(1); }
+        }
+        OneccChip {
+            label: "Completed";
+            active: OneccApi.filter == 2;
+            clicked => { OneccApi.end-edit(); OneccApi.filter-changed(2); }
+        }
+        OneccChip {
+            label: "Not started";
+            active: OneccApi.filter == 3;
+            clicked => { OneccApi.end-edit(); OneccApi.filter-changed(3); }
+        }
+        search-field := Field {
+            horizontal-stretch: 0;
+            width: 200px;
+            h: 34px;
+            radius: 10px;
+            font-size: Theme.base * 0.9;
+            bg: Theme.alpha(Theme.fg, 0.055);
+            bg-focus: Theme.alpha(Theme.accent, 0.10);
+            placeholder: "Search games, shots or notes";
+            text <=> OneccApi.search;
+            edited(t) => { OneccApi.search-changed(t); }
+            accepted(t) => { OneccApi.search-changed(t); }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        OneccChip {
+            label: "Import score file…";
+            clicked => { OneccApi.end-edit(); OneccApi.import-score(); }
+        }
+        OneccChip {
+            label: "Import all";
+            clicked => { OneccApi.end-edit(); OneccApi.import-all-scores(); }
+        }
+        OneccChip {
+            label: "Export clears…";
+            clicked => { OneccApi.end-edit(); OneccApi.export-open(); }
+        }
+        OneccChip {
+            label: "Expand all";
+            clicked => { OneccApi.end-edit(); OneccApi.set-all-collapsed(false); }
+        }
+        OneccChip {
+            label: "Collapse all";
+            clicked => { OneccApi.end-edit(); OneccApi.set-all-collapsed(true); }
+        }
+    }
+
+    if OneccApi.games.length == 0: Text {
+        x: root.side-pad + 2px;
+        y: root.content-top + 14px;
+        text: OneccApi.filter == 0 && OneccApi.search == ""
+            ? "No clear tables yet."
+            : "No games match this filter or search.";
+        font-size: Theme.base;
+        font-weight: 500;
+        color: Theme.alpha(Theme.fg, 0.5);
+    }
+
+    scroller := ScrollBox {
+        y: root.content-top;
+        height: root.height - self.y;
+        interactive: root.enabled;
+        content-height: list.preferred-height;
+        list-dismiss := TouchArea {
+            width: root.width;
+            height: max(root.height - root.content-top, list.preferred-height);
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && OneccApi.edit-game >= 0 { OneccApi.end-edit(); }
+            }
+        }
+        list := VerticalLayout {
+            width: root.width;
+            height: self.preferred-height;
+            padding-left: root.side-pad;
+            padding-right: root.side-pad;
+            padding-top: 12px;
+            padding-bottom: 28px;
+            spacing: 14px;
+            alignment: start;
+            if OneccApi.pinned-goal.length > 0: OneccPinnedGoal { }
+            OneccSuggestions { }
+            for game[index] in OneccApi.games: OneccGameCard {
+                game: game;
+                game-index: index;
+                reveal(y, h) => { root.reveal(y, h); }
+            }
+        }
+    }
+}
+
+component OneccExportRow inherits Rectangle {
+    in property <ExportGame> game;
+    height: 40px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.alpha(Theme.accent, 0.10) : Theme.alpha(Theme.fg, 0.03);
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.alpha(Theme.accent, 0.28) : Theme.alpha(Theme.fg, 0.06);
+    animate background, border-color { duration: 140ms; }
+
+    box := Rectangle {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        background: root.game.selected ? Theme.accent : ta.has-hover ? Theme.alpha(Theme.accent, 0.12) : transparent;
+        border-width: root.game.selected ? 0px : 1.5px;
+        border-color: ta.has-hover ? Theme.accent : Theme.alpha(Theme.fg, 0.35);
+        Ico {
+            source: Icons.check;
+            size: 14px;
+            color: Theme.on-accent;
+            opacity: root.game.selected ? 1 : 0;
+        }
+    }
+    Text {
+        x: 40px;
+        width: parent.width - self.x - count-text.width - 24px;
+        height: parent.height;
+        text: root.game.title;
+        font-size: Theme.base * 0.9;
+        font-weight: 600;
+        color: root.game.selected ? Theme.fg : Theme.alpha(Theme.fg, 0.72);
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    count-text := Text {
+        x: parent.width - self.width - 12px;
+        width: self.preferred-width;
+        height: parent.height;
+        text: root.game.cleared + " / " + root.game.total;
+        font-size: Theme.base * 0.8;
+        font-weight: 600;
+        color: Theme.alpha(Theme.fg, 0.45);
+        vertical-alignment: center;
+        horizontal-alignment: end;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { ExportApi.toggle(root.game.key); }
+    }
+}
+
+export component OneccExportDialog inherits Rectangle {
+    in property <bool> shown: ExportApi.open;
+    border-radius: 16px;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: Theme.alpha(Theme.fg, 0.08);
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 16px;
+    drop-shadow-color: #00000080;
+    opacity: root.shown ? 1 : 0;
+    transform-scale: root.shown ? 1 : 0.94;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate opacity { duration: root.shown ? 160ms : 120ms; easing: root.shown ? ease-out : cubic-bezier(0.3, 0, 0.8, 0.15); }
+    animate transform-scale { duration: root.shown ? 420ms : 140ms; easing: root.shown ? spring(0.22) : cubic-bezier(0.3, 0, 0.8, 0.15); }
+    visible: self.opacity > 0.01;
+    TouchArea { }
+
+    lay := VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding: 24px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            height: 28px;
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: "Export clears";
+                font-size: Theme.base * 1.25;
+                font-weight: 700;
+                color: Theme.fg;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            IconBtn {
+                icon: Icons.close;
+                size: 28px;
+                icon-size: 14px;
+                clicked => { ExportApi.cancel(); }
+            }
+        }
+        Text {
+            text: "Tick the games to include. Only cleared cells are exported.";
+            font-size: Theme.base * 0.85;
+            color: Theme.alpha(Theme.fg, 0.55);
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            height: 34px;
+            spacing: 8px;
+            alignment: start;
+            OneccChip {
+                label: "Select all";
+                clicked => { ExportApi.select-all(true); }
+            }
+            OneccChip {
+                label: "Select none";
+                clicked => { ExportApi.select-all(false); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: ExportApi.selected-count + " selected";
+                font-size: Theme.base * 0.82;
+                font-weight: 600;
+                color: Theme.alpha(Theme.fg, 0.55);
+                vertical-alignment: center;
+            }
+        }
+        list-wrap := Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            clip: true;
+            ScrollBox {
+                width: parent.width;
+                height: parent.height;
+                content-height: export-list.preferred-height;
+                export-list := VerticalLayout {
+                    width: parent.width;
+                    spacing: 4px;
+                    alignment: start;
+                    if ExportApi.games.length == 0: Text {
+                        text: "No games have clears right now.";
+                        font-size: Theme.base * 0.9;
+                        color: Theme.alpha(Theme.fg, 0.5);
+                    }
+                    for game in ExportApi.games: OneccExportRow { game: game; }
+                }
+            }
+        }
+        HorizontalLayout {
+            height: 34px;
+            spacing: 8px;
+            alignment: end;
+            OneccChip {
+                label: "Cancel";
+                clicked => { ExportApi.cancel(); }
+            }
+            OneccAccentButton {
+                label: "Export to text file";
+                enabled: ExportApi.selected-count > 0;
+                clicked => { ExportApi.confirm(); }
+            }
+        }
+    }
+}

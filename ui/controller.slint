@@ -1,0 +1,106 @@
+import { Theme, Ease } from "theme.slint";
+
+export enum PadButton { none, south, east, north, west, menu, left-shoulder, right-shoulder, left, right }
+
+export struct ControllerDevice { name: string, layout: int }
+
+export global ControllerApi {
+    in-out property <int> mode: 2;
+    in-out property <int> layout: 0;
+    in-out property <int> detected-layout: 1;
+    in-out property <bool> controller-input;
+    in-out property <[ControllerDevice]> devices;
+    out property <bool> hints: mode == 1 || (mode == 2 && controller-input);
+    out property <int> glyph-layout: layout == 0 ? detected-layout : layout;
+    callback set-mode(int);
+    callback set-layout(int);
+
+    pure public function layout-name(layout: int) -> string {
+        return layout == 2 ? "PlayStation" : layout == 3 ? "Nintendo" : "Xbox";
+    }
+}
+
+export component PadHint inherits Rectangle {
+    in property <PadButton> button: PadButton.none;
+    in property <bool> offered: true;
+    in property <bool> show: ControllerApi.hints;
+    in property <int> layout: ControllerApi.glyph-layout;
+    in property <color> ink: Theme.fg;
+    in property <color> surface: Theme.surface-high;
+    in property <length> size: 22px;
+    in property <length> gap: 0px;
+    out property <bool> revealed: show && offered && button != PadButton.none;
+    out property <length> badge-width: label == "Options" ? 52px
+        : button == PadButton.left-shoulder || button == PadButton.right-shoulder ? 28px : size;
+    private property <bool> ps-face: layout == 2 && (button == PadButton.south || button == PadButton.east
+        || button == PadButton.north || button == PadButton.west);
+    private property <bool> vector-glyph: ps-face || button == PadButton.left || button == PadButton.right
+        || (button == PadButton.menu && layout != 2);
+    private property <string> label: button == PadButton.south ? (layout == 3 ? "B" : "A")
+        : button == PadButton.east ? (layout == 3 ? "A" : "B")
+        : button == PadButton.north ? (layout == 3 ? "X" : "Y")
+        : button == PadButton.west ? (layout == 3 ? "Y" : "X")
+        : button == PadButton.left-shoulder ? (layout == 2 ? "L1" : layout == 3 ? "L" : "LB")
+        : button == PadButton.right-shoulder ? (layout == 2 ? "R1" : layout == 3 ? "R" : "RB")
+        : button == PadButton.menu && layout == 2 ? "Options" : "";
+
+    width: (badge-width + gap) * exposure;
+    height: size;
+    private property <float> exposure: revealed ? 1 : 0;
+    animate exposure { duration: revealed ? 220ms : 160ms; easing: Ease.emphasized; }
+    accessible-role: none;
+
+    Rectangle {
+        x: root.gap + 4px * (1 - root.exposure);
+        width: root.badge-width;
+        height: root.size;
+        border-radius: root.size / 2;
+        border-width: 1px;
+        border-color: Theme.alpha(root.ink, 0.24);
+        background: root.surface;
+        opacity: root.exposure;
+        visible: self.opacity > 0.01;
+        transform-scale: 0.80 + 0.20 * root.exposure;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        if !root.vector-glyph: Text {
+            x: root.label == "L" ? -0.5px : 0px;
+            y: root.label == "Options" ? -1px : 0px;
+            width: parent.width;
+            height: parent.height;
+            text: root.label;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: root.label == "Options" ? 9px : root.size * 0.54;
+            font-weight: 700;
+        }
+        if root.vector-glyph: Path {
+            width: 12px;
+            height: 12px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 12;
+            viewbox-height: 12;
+            fill: transparent;
+            stroke: root.ink;
+            stroke-width: 1.5px;
+            commands: root.button == PadButton.left ? "M10,6 H2 M5,3 L2,6 L5,9"
+                : root.button == PadButton.right ? "M2,6 H10 M7,3 L10,6 L7,9"
+                : root.button == PadButton.menu ? (root.layout == 3
+                    ? "M6,2 V10 M2,6 H10" : "M2,3 H10 M2,6 H10 M2,9 H10")
+                : root.button == PadButton.south ? "M2,2 L10,10 M10,2 L2,10"
+                : root.button == PadButton.east ? "M6,1.5 A4.5,4.5 0 1,0 6,10.5 A4.5,4.5 0 1,0 6,1.5 Z"
+                : root.button == PadButton.north ? "M6,1 L11,9 L1,9 Z"
+                : "M2,2 H10 V10 H2 Z";
+        }
+    }
+}
+
+export component PadFocusHint inherits PadHint {
+    button: PadButton.south;
+    size: 20px;
+    y: -6px;
+    ink: Theme.mu-on-primary-container;
+    surface: Theme.mu-primary-container;
+    visible: self.offered;
+}

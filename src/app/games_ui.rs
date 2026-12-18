@@ -1,0 +1,1554 @@
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+
+use super::{cover_art, ctx, post, Ctx, ACCENT, NEUTRAL};
+use crate::filepicker::{self, Picked};
+use crate::games::{self, CustomGame, GameConfig, GameEntry, LaunchError, GAMES};
+use crate::onecc;
+use crate::platform::{self, GameProcess};
+use crate::theme::LibraryView;
+use crate::{AddGameApi, GameCardData, GameSettingsApi, GamesApi, LibraryMode, Theme};
+
+const COVER_FILTER: &[&str] = &["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif"];
+
+pub struct Running {
+    proc: GameProcess,
+    key: String,
+    title: String,
+    proton: bool,
+    lines: Arc<Mutex<Vec<String>>>,
+    reported: bool,
+}
+
+/// One card in the library: a built-in game or a player-added custom game.
+#[derive(Clone)]
+struct CardInfo {
+    key: String,
+    title: String,
+    /// Cover image on disk (asset for built-in games, copied file for custom).
+    cover: Option<PathBuf>,
+    /// `Some(id)` for custom games, `None` for built-in games.
+    custom_id: Option<String>,
+}
+
+#[derive(Default)]
+pub struct GamesState {
+    pub config: GameConfig,
+    last_picker_dir: Option<PathBuf>,
+    running: Option<Running>,
+    /// Every game, indexed like `infos`. Source of truth for card updates.
+    all: Option<ModelRc<GameCardData>>,
+    /// Only the games currently visible in the library.
+    cards: Option<ModelRc<GameCardData>>,
+    /// Visible card index -> index into `infos`.
+    visible: Vec<usize>,
+    /// Lowercased search text from the library search box.
+    query: String,
+    timers: Vec<slint::Timer>,
+    runner_ids: Vec<String>,
+    /// Built-in games followed by custom games.
+    infos: Vec<CardInfo>,
+    custom: Vec<CustomGame>,
+    /// True while a file chooser for the add-game form or a cover change is open.
+    add_picker_open: bool,
+    /// Key of the game shown by the last random pick, so "Roll again" avoids it.
+    last_random: Option<String>,
+}
+
+fn build_infos(custom: &[CustomGame]) -> Vec<CardInfo> {
+    let mut infos: Vec<CardInfo> = GAMES
+        .iter()
+        .map(|g| CardInfo {
+            key: g.key.to_string(),
+            title: g.title.to_string(),
+            cover: Some(crate::paths::cover_path(g.cover)),
+            custom_id: None,
+        })
+        .collect();
+    for g in custom {
+        let cover = if g.cover.is_empty() { None } else { Some(games::custom_cover_path(&g.cover)) };
+        infos.push(CardInfo {
+            key: games::custom_game_key(&g.id),
+            title: g.title.clone(),
+            cover,
+            custom_id: Some(g.id.clone()),
+        });
+    }
+    infos
+}
+
+fn card_info(c: &Ctx, i: usize) -> Option<CardInfo> {
+    c.games.borrow().infos.get(i).cloned()
+}
+
+fn make_row(info: &CardInfo, config: &GameConfig, tracker: &onecc::OneccSave, icon_dir: &Path) -> GameCardData {
+    let (clears, clear_total) = match &info.custom_id {
+        Some(_) => (0, 0),
+        None => clears_for(tracker, &info.key),
+    };
+    let icon = match &info.custom_id {
+        Some(_) => info
+            .cover
+            .as_ref()
+            .and_then(|p| decode_scaled(p, 96))
+            .map(|icon| Image::from_rgba8(to_pixels(&icon)))
+            .unwrap_or_default(),
+        None => decode_scaled(&icon_dir.join(format!("{}.png", info.key)), 32)
+            .map(|icon| Image::from_rgba8(to_pixels(&icon)))
+            .unwrap_or_default(),
+    };
+    GameCardData {
+        key: info.key.clone().into(),
+        title: info.title.clone().into(),
+        icon,
+        cover: Image::default(),
+        grid_cover: Image::default(),
+        gray: Image::default(),
+        loaded: false,
+        has_exe: config.get(&info.key).map_or(false, GameEntry::exe_exists),
+        hidden: false,
+        clears,
+        clear_total,
+    }
+}
+
+impl GamesState {
+    fn picker_start_dir(&self, key: &str) -> Option<&Path> {
+        self.config
+            .get(key)
+            .and_then(|entry| entry.exe.as_deref())
+            .and_then(|exe| Path::new(exe).parent())
+            .filter(|dir| dir.is_dir())
+            .or_else(|| self.last_picker_dir.as_deref().filter(|dir| dir.is_dir()))
+    }
+}
+
+fn picker_directory_file() -> PathBuf {
+    crate::paths::config_dir().join("game_picker_directory.json")
+}
+
+const COVER_PX: u32 = 350;
+
+pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
+
+pub fn decode_scaled(path: &Path, max_short: u32) -> Option<image::RgbaImage> {
+    let img = image::open(path).ok()?;
+    let (w, h) = (img.width(), img.height());
+    let ratio = (max_short as f64 / w.min(h) as f64).min(1.0);
+    let img = if ratio < 1.0 {
+        img.resize_exact(((w as f64 * ratio).round() as u32).max(1), ((h as f64 * ratio).round() as u32).max(1), image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    Some(img.to_rgba8())
+}
+
+pub fn to_pixels(img: &image::RgbaImage) -> Pixels {
+    SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height())
+}
+
+fn grayscale(img: &image::RgbaImage) -> image::RgbaImage {
+    let mut out = img.clone();
+    for p in out.pixels_mut() {
+        let [r, g, b, a] = p.0;
+        let l = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+        let m = |c: u8| ((c as f32 * 0.15 + l * 0.85) * 0.8).round().clamp(0.0, 255.0) as u8;
+        p.0 = [m(r), m(g), m(b), a];
+    }
+    out
+}
+
+fn refresh_any_unset(c: &Ctx) {
+    let m = cards(c);
+    let any = (0..m.row_count()).any(|i| m.row_data(i).map_or(false, |r| !r.has_exe));
+    c.app.global::<GamesApi>().set_any_unset(any);
+}
+
+fn all_cards(c: &Ctx) -> ModelRc<GameCardData> {
+    c.games.borrow().all.clone().expect("cards model")
+}
+
+fn cards(c: &Ctx) -> ModelRc<GameCardData> {
+    c.games.borrow().cards.clone().expect("cards model")
+}
+
+fn game_index(c: &Ctx, visible: usize) -> Option<usize> {
+    c.games.borrow().visible.get(visible).copied()
+}
+
+fn is_hidden(keys: &[String], key: &str) -> bool {
+    keys.iter().any(|k| k == key)
+}
+
+/// (cleared cells, total cells) for a game's row in the clear tracker.
+fn clears_for(tracker: &onecc::OneccSave, key: &str) -> (i32, i32) {
+    match onecc::table(key) {
+        Some(table) => (
+            tracker.cleared_count(key) as i32,
+            (table.shots.len() * table.difficulties.len()) as i32,
+        ),
+        None => (0, 0),
+    }
+}
+
+/// Refreshes the per-card clear counters after the tracker was edited.
+pub fn refresh_clears(c: &Ctx) {
+    let tracker = onecc::OneccSave::load();
+    let Some(all) = c.games.borrow().all.clone() else { return };
+    let infos = c.games.borrow().infos.clone();
+    for (i, g) in infos.iter().enumerate() {
+        let (clears, clear_total) = if g.custom_id.is_some() { (0, 0) } else { clears_for(&tracker, &g.key) };
+        let Some(row) = all.row_data(i) else { continue };
+        if row.clears != clears || row.clear_total != clear_total {
+            super::update_row(&all, i, |row| {
+                row.clears = clears;
+                row.clear_total = clear_total;
+            });
+            publish_card(c, i);
+        }
+    }
+}
+
+/// Copies a freshly updated full-list row into the visible list, if that game
+/// is currently shown.
+fn publish_card(c: &Ctx, game: usize) {
+    let state = c.games.borrow();
+    let Some(pos) = state.visible.iter().position(|&g| g == game) else { return };
+    let (Some(all), Some(cards)) = (state.all.as_ref(), state.cards.as_ref()) else { return };
+    if let Some(row) = all.row_data(game) {
+        cards.set_row_data(pos, row);
+    }
+}
+
+/// Rebuilds the exposed card list from the current hidden-game settings and
+/// the library search text.
+fn rebuild_cards(c: &Ctx) {
+    let (hidden, show) = {
+        let theme = c.theme.borrow();
+        (theme.hidden_games.clone(), theme.show_hidden_games)
+    };
+    let query = c.games.borrow().query.clone();
+    let (exposed, visible) = {
+        let state = c.games.borrow();
+        let Some(all) = state.all.as_ref() else { return };
+        let mut visible = Vec::new();
+        let mut rows = Vec::new();
+        for i in 0..all.row_count() {
+            let Some(mut row) = all.row_data(i) else { continue };
+            let hidden_row = is_hidden(&hidden, &row.key);
+            if row.hidden != hidden_row {
+                row.hidden = hidden_row;
+                all.set_row_data(i, row.clone());
+            }
+            let matches = query.is_empty()
+                || row.title.to_lowercase().contains(&query)
+                || row.key.to_lowercase().contains(&query);
+            if (show || !hidden_row) && matches {
+                visible.push(i);
+                rows.push(row);
+            }
+        }
+        (ModelRc::new(VecModel::from(rows)), visible)
+    };
+    {
+        let mut state = c.games.borrow_mut();
+        state.cards = Some(exposed.clone());
+        state.visible = visible;
+    }
+    let api = c.app.global::<GamesApi>();
+    api.set_cards(exposed);
+    api.set_show_hidden(show);
+    api.set_hidden_count(hidden.len() as i32);
+    api.set_cards_generation(api.get_cards_generation() + 1);
+    refresh_any_unset(c);
+}
+
+fn index_of(c: &Ctx, key: &str) -> Option<usize> {
+    c.games.borrow().infos.iter().position(|g| g.key == key)
+}
+
+/// Load cover images for the given (card index, image file) pairs on
+/// background threads and put them into the cards.
+fn spawn_cover_loads(c: &Ctx, jobs: Vec<(usize, PathBuf)>) {
+    if jobs.is_empty() {
+        return;
+    }
+    let jobs = Arc::new(jobs);
+    let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let rounding = c.app.global::<Theme>().get_game_cover_rounding();
+    for _ in 0..4.min(jobs.len()) {
+        let jobs = jobs.clone();
+        let next = next.clone();
+        std::thread::Builder::new()
+            .name("cover-loader".into())
+            .spawn(move || loop {
+                let j = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((i, path)) = jobs.get(j) else { break };
+                let (i, path) = (*i, path.clone());
+                let Some(mut img) = decode_scaled(&path, COVER_PX) else { continue };
+                let grid = (rounding > 0.0 && img.width() != img.height()).then(|| {
+                    let mut grid = cover_art::crop_to_fit(img.clone(), 186, 184);
+                    cover_art::round_corners(&mut grid, rounding);
+                    grid
+                });
+                cover_art::round_corners(&mut img, rounding);
+                let gray = to_pixels(&grayscale(grid.as_ref().unwrap_or(&img)));
+                let color = to_pixels(&img);
+                let grid = grid.as_ref().map(to_pixels);
+                post(move |c| {
+                    super::update_row(&all_cards(c), i, |row| {
+                        row.cover = Image::from_rgba8(color);
+                        row.grid_cover = grid.map(Image::from_rgba8).unwrap_or_default();
+                        row.gray = Image::from_rgba8(gray);
+                        row.loaded = true;
+                    });
+                    publish_card(c, i);
+                });
+            })
+            .ok();
+    }
+}
+
+pub fn setup(c: &Rc<Ctx>) {
+    let config = games::load_config();
+    let tracker = onecc::OneccSave::load();
+    let icon_dir = crate::paths::assets_dir().join("game_icons");
+    let custom = games::load_custom_games();
+    let infos = build_infos(&custom);
+    let data: Vec<GameCardData> = infos
+        .iter()
+        .map(|info| make_row(info, &config, &tracker, &icon_dir))
+        .collect();
+    let model = ModelRc::new(VecModel::from(data));
+    {
+        let mut g = c.games.borrow_mut();
+        g.config = config;
+        g.last_picker_dir = crate::util::read_json(&picker_directory_file());
+        g.all = Some(model);
+        g.infos = infos.clone();
+        g.custom = custom;
+    }
+    let api = c.app.global::<GamesApi>();
+    api.set_initial_library_mode(match c.theme.borrow().library_view {
+        LibraryView::Grid => LibraryMode::Grid,
+        LibraryView::Split => LibraryMode::Split,
+        LibraryView::Carousel => LibraryMode::Carousel,
+    });
+    api.on_library_mode_changed(|mode| {
+        let c = ctx();
+        let mut settings = c.theme.borrow_mut();
+        settings.library_view = match mode {
+            LibraryMode::Grid => LibraryView::Grid,
+            LibraryMode::Split => LibraryView::Split,
+            LibraryMode::Carousel => LibraryView::Carousel,
+        };
+        settings.save();
+    });
+    let settings = c.app.global::<GameSettingsApi>();
+    settings.set_windows(cfg!(windows));
+    if cfg!(target_os = "linux") && !games::NO_GE_PROTON {
+        let _ = std::fs::create_dir_all(games::runner_directory());
+    }
+    settings.set_ge_available(games::MANAGED_AVAILABLE);
+    settings.set_managed_runner(games::MANAGED_NAME.into());
+    rebuild_cards(c);
+
+    let jobs: Vec<(usize, PathBuf)> = c
+        .games
+        .borrow()
+        .infos
+        .iter()
+        .enumerate()
+        .filter_map(|(i, info)| info.cover.clone().filter(|p| p.is_file()).map(|p| (i, p)))
+        .collect();
+    spawn_cover_loads(c, jobs);
+
+    api.on_card_clicked(|i| {
+        let c = ctx();
+        let Some(g) = game_index(&c, i as usize) else { return };
+        let Some(info) = card_info(&c, g) else { return };
+        let entry = c.games.borrow().config.get(&info.key).cloned().unwrap_or_default();
+        if entry.exe_exists() {
+            launch(&c, g);
+        } else {
+            prompt_for_exe(&c, g);
+        }
+    });
+    api.on_open_settings(|i| {
+        let c = ctx();
+        if let Some(g) = game_index(&c, i as usize) {
+            open_settings(&c, g);
+        }
+    });
+    api.on_toggle_show_hidden(|| {
+        let c = ctx();
+        {
+            let mut theme = c.theme.borrow_mut();
+            theme.show_hidden_games = !theme.show_hidden_games;
+            theme.save();
+        }
+        rebuild_cards(&c);
+    });
+    api.on_search_changed(|query| {
+        let c = ctx();
+        c.app.global::<GamesApi>().set_search(query.clone());
+        c.games.borrow_mut().query = query.trim().to_lowercase();
+        rebuild_cards(&c);
+    });
+    api.on_unhide_all(|| {
+        let c = ctx();
+        {
+            let mut theme = c.theme.borrow_mut();
+            if !theme.hidden_games.is_empty() {
+                theme.hidden_games.clear();
+                theme.save();
+            }
+        }
+        if let Some(all) = c.games.borrow().all.clone() {
+            for i in 0..all.row_count() {
+                let Some(mut row) = all.row_data(i) else { continue };
+                if row.hidden {
+                    row.hidden = false;
+                    all.set_row_data(i, row);
+                }
+            }
+        }
+        rebuild_cards(&c);
+        if c.app.global::<GamesApi>().get_settings_open() {
+            c.app.global::<GameSettingsApi>().set_hidden(false);
+        }
+    });
+    settings.on_close(|| close_settings(&ctx()));
+    settings.on_runner_changed(|i| {
+        let c = ctx();
+        persist(&c);
+        let picked = c.games.borrow().runner_ids.get(i as usize).cloned().unwrap_or_default();
+        if picked == games::MANAGED_RUNNER && !games::managed_installed() {
+            c.app.global::<GameSettingsApi>().set_ge_status(format!("{} is not installed yet.", games::MANAGED_NAME).into());
+        }
+    });
+    settings.on_options_committed(|_| persist(&ctx()));
+    settings.on_change_exe(|| {
+        let c = ctx();
+        let i = c.app.global::<GamesApi>().get_settings_index();
+        if i < 0 {
+            return;
+        }
+        persist(&c);
+        prompt_for_exe(&c, i as usize);
+    });
+    settings.on_remove_exe(|| {
+        let c = ctx();
+        let i = c.app.global::<GamesApi>().get_settings_index();
+        if i < 0 {
+            return;
+        }
+        let Some(info) = card_info(&c, i as usize) else { return };
+        let key = info.key;
+        {
+            let mut g = c.games.borrow_mut();
+            let entry = g.config.entry(key.clone()).or_default();
+            entry.exe = None;
+            if games::is_pc98(&key) {
+                entry.runner = "dosbox-x".into();
+            }
+            games::save_config(&g.config);
+        }
+        super::update_row(&all_cards(&c), i as usize, |r| r.has_exe = false);
+        publish_card(&c, i as usize);
+        refresh_any_unset(&c);
+        let settings = c.app.global::<GameSettingsApi>();
+        settings.set_exe_set(false);
+        settings.set_exe_exists(false);
+        super::music_ui::config_changed(&c);
+    });
+    settings.on_download_ge(|| download_ge(&ctx()));
+    settings.on_download_dosbox(|| {
+        let c = ctx();
+        c.app.global::<GameSettingsApi>().set_dosbox_status("Downloading DOSBox-X...".into());
+        std::thread::spawn(|| {
+            let result = games::install_dosbox(|text| post(move |c| c.app.global::<GameSettingsApi>().set_dosbox_status(text.into())));
+            if let Err(e) = result {
+                let text = format!("Install failed: {e}");
+                post(move |c| c.app.global::<GameSettingsApi>().set_dosbox_status(text.into()));
+            }
+        });
+    });
+    settings.on_set_hidden(|hidden| {
+        let c = ctx();
+        let i = c.app.global::<GamesApi>().get_settings_index();
+        let Some(info) = card_info(&c, i.max(0) as usize) else { return };
+        {
+            let mut theme = c.theme.borrow_mut();
+            if hidden {
+                if !theme.hidden_games.iter().any(|k| k == &info.key) {
+                    theme.hidden_games.push(info.key.to_string());
+                }
+            } else {
+                theme.hidden_games.retain(|k| k != &info.key);
+            }
+            theme.save();
+        }
+        if let Some(all) = c.games.borrow().all.as_ref() {
+            if let Some(mut row) = all.row_data(i as usize) {
+                row.hidden = hidden;
+                all.set_row_data(i as usize, row);
+            }
+        }
+        rebuild_cards(&c);
+        if hidden {
+            close_settings(&c);
+        }
+        c.app.global::<GameSettingsApi>().set_hidden(hidden);
+    });
+    settings.on_open_folder(|| open_game_folder(&ctx()));
+    settings.on_random_shot(|| random_shot_for_settings(&ctx()));
+    settings.on_change_cover(|| change_custom_cover(&ctx()));
+    settings.on_remove_custom(|| remove_custom_game(&ctx()));
+    api.on_random_game(|| open_random_game(&ctx()));
+    api.on_add_game(|| open_add_game(&ctx()));
+    let add = c.app.global::<AddGameApi>();
+    add.on_choose_cover(|| choose_add_cover(&ctx()));
+    add.on_choose_exe(|| choose_add_exe(&ctx()));
+    add.on_submit(|| submit_add_game(&ctx()));
+    add.on_cancel(|| cancel_add_game(&ctx()));
+    api.on_stop_game(|| stop_game(&ctx()));
+}
+
+fn picker_unavailable_text() -> &'static str {
+    if cfg!(windows) {
+        "The Windows file dialog could not be opened."
+    } else {
+        "Mukyu Launcher uses your desktop's file chooser. Install xdg-desktop-portal (with a backend for your desktop), or zenity / kdialog, and try again."
+    }
+}
+
+fn ge_status_text() -> String {
+    if games::managed_installed() {
+        format!("{}: installed", games::MANAGED_NAME)
+    } else {
+        format!("{}: not downloaded", games::MANAGED_NAME)
+    }
+}
+
+fn open_settings(c: &Rc<Ctx>, i: usize) {
+    let Some(info) = card_info(c, i) else { return };
+    let list = c.app.global::<GamesApi>();
+    if list.get_settings_open() {
+        return;
+    }
+    let entry = c.games.borrow().config.get(&info.key).cloned().unwrap_or_default();
+    let api = c.app.global::<GameSettingsApi>();
+    list.set_settings_index(i as i32);
+    api.set_settings_title(info.title.clone().into());
+    api.set_picker_error("".into());
+    api.set_custom(info.custom_id.is_some());
+    api.set_has_shots(onecc::shot_types(&info.key).is_some());
+    let pc98 = entry.runner == "dosbox-x" || games::is_pc98(&info.key);
+    api.set_pc98(pc98);
+    let options = games::runner_options();
+    let current = games::effective_runner(&entry.runner);
+    let index = options.iter().position(|(id, _)| *id == current).unwrap_or(0);
+    let mut items: Vec<crate::MenuItem> = options.iter().map(|(_, label)| crate::MenuItem { text: label.into(), enabled: true }).collect();
+    if items.is_empty() {
+        items.push(crate::MenuItem { text: "No runners installed".into(), enabled: false });
+    }
+    api.set_runner_items(ModelRc::new(VecModel::from(items)));
+    api.set_runner(index as i32);
+    c.games.borrow_mut().runner_ids = options.into_iter().map(|(id, _)| id).collect();
+    if !api.get_ge_busy() {
+        api.set_ge_status(ge_status_text().into());
+        api.set_ge_progress_visible(false);
+    }
+    api.set_exe_set(entry.exe.as_deref().map_or(false, |e| !e.is_empty()));
+    api.set_exe_exists(entry.exe_exists());
+    api.set_hidden(c.theme.borrow().hidden_games.iter().any(|k| k == &info.key));
+    list.set_settings_key(info.key.clone().into());
+    api.set_launch_options(entry.launch_options.clone().into());
+    api.set_dosbox_status(
+        if games::dosbox_path().is_some() { "DOSBox-X installed" } else { "DOSBox-X not installed" }.into(),
+    );
+    list.set_settings_open(true);
+}
+
+fn persist(c: &Rc<Ctx>) {
+    let api = c.app.global::<GameSettingsApi>();
+    let i = c.app.global::<GamesApi>().get_settings_index();
+    if i < 0 || api.get_pc98() {
+        return;
+    }
+    let Some(info) = card_info(c, i as usize) else { return };
+    let key = info.key;
+    let mut g = c.games.borrow_mut();
+    let runner = g.runner_ids.get(api.get_runner().max(0) as usize).cloned().unwrap_or_else(games::default_runner);
+    let entry = g.config.entry(key).or_default();
+    entry.launch_options = api.get_launch_options().to_string();
+    entry.runner = runner;
+    games::save_config(&g.config);
+}
+
+pub fn close_settings(c: &Rc<Ctx>) {
+    let api = c.app.global::<GamesApi>();
+    if !api.get_settings_open() || c.app.global::<GameSettingsApi>().get_picker_open() {
+        return;
+    }
+    persist(c);
+    api.set_settings_open(false);
+}
+
+fn download_speed_text(bytes_per_sec: u64) -> String {
+    if bytes_per_sec >= 1024 * 1024 {
+        format!("{:.1} MB/s", bytes_per_sec as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{} KB/s", bytes_per_sec / 1024)
+    }
+}
+
+fn download_ge(c: &Rc<Ctx>) {
+    let api = c.app.global::<GameSettingsApi>();
+    api.set_ge_busy(true);
+    api.set_ge_status(format!("{}: checking for updates…", games::MANAGED_NAME).into());
+    api.set_ge_progress(0.0);
+    api.set_ge_progress_text("Checking for updates…".into());
+    api.set_ge_progress_failed(false);
+    api.set_ge_show_bar(true);
+    api.set_ge_pulse(true);
+    api.set_ge_progress_visible(true);
+    std::thread::spawn(|| {
+        let last = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+        let up_to_date = Arc::new(Mutex::new(false));
+        let seen = up_to_date.clone();
+        let result = games::install_latest_managed(move |step| {
+            if let games::InstallStep::Downloading { percent, .. } = step {
+                let mut l = last.lock().unwrap();
+                if percent != Some(100) && percent != Some(0) && l.elapsed() < Duration::from_millis(80) {
+                    return;
+                }
+                *l = Instant::now();
+            }
+            if matches!(step, games::InstallStep::UpToDate) {
+                *seen.lock().unwrap() = true;
+            }
+            post(move |c| {
+                let api = c.app.global::<GameSettingsApi>();
+                let name = games::MANAGED_NAME;
+                match step {
+                    games::InstallStep::Checking => {
+                        api.set_ge_status(format!("{name}: checking for updates…").into());
+                        api.set_ge_progress_text("Checking for updates…".into());
+                        api.set_ge_show_bar(true);
+                        api.set_ge_pulse(true);
+                    }
+                    games::InstallStep::UpToDate => {
+                        api.set_ge_status(format!("{name}: up to date").into());
+                        api.set_ge_progress_text("Up to date".into());
+                        api.set_ge_show_bar(false);
+                        api.set_ge_pulse(false);
+                    }
+                    games::InstallStep::Downloading { percent: None, bytes_per_sec } => {
+                        api.set_ge_status(format!("{name}: downloading…").into());
+                        api.set_ge_progress_text(format!("Downloading…  {}", download_speed_text(bytes_per_sec)).into());
+                        api.set_ge_show_bar(true);
+                        api.set_ge_pulse(true);
+                    }
+                    games::InstallStep::Downloading { percent: Some(p), bytes_per_sec } => {
+                        api.set_ge_status(format!("{name}: downloading… {p}%").into());
+                        api.set_ge_progress(p as f32 / 100.0);
+                        let text = if bytes_per_sec > 0 { format!("{p}%  ·  {}", download_speed_text(bytes_per_sec)) } else { format!("{p}%") };
+                        api.set_ge_progress_text(text.into());
+                        api.set_ge_show_bar(true);
+                        api.set_ge_pulse(false);
+                    }
+                    games::InstallStep::Extracting => {
+                        api.set_ge_status(format!("{name}: extracting…").into());
+                        api.set_ge_progress_text("Extracting…".into());
+                        api.set_ge_show_bar(true);
+                        api.set_ge_pulse(true);
+                    }
+                }
+            });
+        });
+        let up_to_date = *up_to_date.lock().unwrap();
+        post(move |c| {
+            let api = c.app.global::<GameSettingsApi>();
+            api.set_ge_busy(false);
+            api.set_ge_pulse(false);
+            match result {
+                Ok(()) if up_to_date => {}
+                Ok(()) => {
+                    api.set_ge_progress(1.0);
+                    api.set_ge_progress_text("100%".into());
+                    api.set_ge_status(ge_status_text().into());
+                }
+                Err(e) => {
+                    api.set_ge_show_bar(true);
+                    api.set_ge_progress_text("Failed".into());
+                    api.set_ge_progress_failed(true);
+                    api.set_ge_status(format!("{}: download failed — {e}", games::MANAGED_NAME).into());
+                }
+            }
+        });
+    });
+}
+
+fn prompt_for_exe(c: &Rc<Ctx>, i: usize) {
+    if c.app.global::<GameSettingsApi>().get_picker_open() {
+        return;
+    }
+    c.app.global::<GameSettingsApi>().set_picker_open(true);
+    c.app.global::<GameSettingsApi>().set_picker_error("".into());
+    let Some(info) = card_info(c, i) else { return };
+    let pc98 = games::is_pc98(&info.key);
+    let start_dir = c.games.borrow().picker_start_dir(&info.key).map(Path::to_path_buf);
+    let title = if pc98 { format!("Select ROM for {}", info.title) } else { format!("Select EXE for {}", info.title) };
+    std::thread::spawn(move || {
+        let (patterns, filter): (&[&str], &str) = if pc98 {
+            (&["*.hdi", "*.nhd", "*.fdi", "*.img", "*.d88"], "PC-98 ROM images")
+        } else {
+            (&["*.exe"], "Executable files")
+        };
+        let picked = filepicker::pick_blocking(&title, patterns, filter, start_dir.as_deref());
+        post(move |c| {
+            c.app.global::<GameSettingsApi>().set_picker_open(false);
+            match picked {
+                Picked::File(path) => exe_picked(c, i, path),
+                Picked::Cancelled => {}
+                Picked::Unavailable => {
+                    let message = if cfg!(windows) {
+                        "The Windows file dialog could not be opened."
+                    } else {
+                        "Mukyu Launcher uses your desktop's file chooser. Install xdg-desktop-portal (with a backend for your desktop), or zenity / kdialog, and try again."
+                    };
+                    if c.app.global::<GamesApi>().get_settings_open() {
+                        c.app.global::<GameSettingsApi>().set_picker_error(message.into());
+                    } else {
+                        c.message("No file chooser available", message);
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn exe_picked(c: &Rc<Ctx>, i: usize, path: PathBuf) {
+    let Some(info) = card_info(c, i) else { return };
+    let key = info.key;
+    {
+        let mut g = c.games.borrow_mut();
+        let entry = g.config.entry(key.clone()).or_default();
+        entry.exe = Some(path.display().to_string());
+        if games::is_pc98(&key) {
+            entry.runner = "dosbox-x".into();
+        }
+        games::save_config(&g.config);
+        if let Some(dir) = path.parent().filter(|dir| dir.is_dir()) {
+            g.last_picker_dir = Some(dir.to_path_buf());
+            let _ = crate::util::write_json_atomic(&picker_directory_file(), dir);
+        }
+    }
+    super::update_row(&all_cards(c), i, |r| r.has_exe = true);
+    publish_card(c, i);
+    let list = c.app.global::<GamesApi>();
+    if list.get_settings_open() && list.get_settings_index() == i as i32 {
+        let settings = c.app.global::<GameSettingsApi>();
+        settings.set_exe_set(true);
+        settings.set_exe_exists(true);
+    }
+    refresh_any_unset(c);
+    super::music_ui::config_changed(c);
+}
+
+fn open_add_game(c: &Rc<Ctx>) {
+    let api = c.app.global::<AddGameApi>();
+    api.set_name("".into());
+    api.set_exe("".into());
+    api.set_cover_path("".into());
+    api.set_cover_preview(Image::default());
+    api.set_error("".into());
+    api.set_busy(false);
+    api.set_open(true);
+}
+
+fn cancel_add_game(c: &Rc<Ctx>) {
+    let api = c.app.global::<AddGameApi>();
+    if api.get_busy() {
+        return;
+    }
+    api.set_open(false);
+}
+
+fn choose_add_exe(c: &Rc<Ctx>) {
+    if c.games.borrow().add_picker_open {
+        return;
+    }
+    c.games.borrow_mut().add_picker_open = true;
+    c.app.global::<AddGameApi>().set_busy(true);
+    let start_dir = c.games.borrow().last_picker_dir.clone();
+    std::thread::spawn(move || {
+        let picked = filepicker::pick_blocking("Select game executable", &["*.exe"], "Executable files", start_dir.as_deref());
+        post(move |c| {
+            c.games.borrow_mut().add_picker_open = false;
+            let api = c.app.global::<AddGameApi>();
+            api.set_busy(false);
+            match picked {
+                Picked::File(path) => {
+                    api.set_exe(path.display().to_string().into());
+                    api.set_error("".into());
+                }
+                Picked::Cancelled => {}
+                Picked::Unavailable => api.set_error(picker_unavailable_text().into()),
+            }
+        });
+    });
+}
+
+fn choose_add_cover(c: &Rc<Ctx>) {
+    if c.games.borrow().add_picker_open {
+        return;
+    }
+    c.games.borrow_mut().add_picker_open = true;
+    c.app.global::<AddGameApi>().set_busy(true);
+    let start_dir = c.games.borrow().last_picker_dir.clone();
+    std::thread::spawn(move || {
+        let picked = filepicker::pick_blocking("Select cover image", COVER_FILTER, "Image files", start_dir.as_deref());
+        post(move |c| {
+            c.games.borrow_mut().add_picker_open = false;
+            let api = c.app.global::<AddGameApi>();
+            api.set_busy(false);
+            match picked {
+                Picked::File(path) => match decode_scaled(&path, COVER_PX) {
+                    Some(img) => {
+                        api.set_cover_path(path.display().to_string().into());
+                        api.set_cover_preview(Image::from_rgba8(to_pixels(&img)));
+                        api.set_error("".into());
+                    }
+                    None => api.set_error("Could not read that image file. Choose a PNG or JPG image.".into()),
+                },
+                Picked::Cancelled => {}
+                Picked::Unavailable => api.set_error(picker_unavailable_text().into()),
+            }
+        });
+    });
+}
+
+fn image_extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .filter(|e| matches!(e.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"))
+        .unwrap_or_else(|| "png".into())
+}
+
+fn submit_add_game(c: &Rc<Ctx>) {
+    let api = c.app.global::<AddGameApi>();
+    if api.get_busy() {
+        return;
+    }
+    let name = api.get_name().trim().to_string();
+    let exe = api.get_exe().to_string();
+    let cover_path = api.get_cover_path().to_string();
+    if name.is_empty() {
+        api.set_error("Enter a name for the game.".into());
+        return;
+    }
+    if exe.is_empty() || !Path::new(&exe).is_file() {
+        api.set_error("Choose the game's .exe file.".into());
+        return;
+    }
+    if cover_path.is_empty() || !Path::new(&cover_path).is_file() {
+        api.set_error("Choose a cover image.".into());
+        return;
+    }
+    if decode_scaled(Path::new(&cover_path), COVER_PX).is_none() {
+        api.set_error("Could not read that image file. Choose a PNG or JPG image.".into());
+        return;
+    }
+    let dir = games::custom_covers_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        api.set_error("Could not save the cover image.".into());
+        return;
+    }
+    let id = format!("{:08x}", rand::random::<u32>());
+    let file_name = format!("{id}.{}", image_extension(Path::new(&cover_path)));
+    let dest = dir.join(&file_name);
+    if std::fs::copy(&cover_path, &dest).is_err() {
+        api.set_error("Could not save the cover image.".into());
+        return;
+    }
+    let key = games::custom_game_key(&id);
+    let info = CardInfo {
+        key: key.clone(),
+        title: name.clone(),
+        cover: Some(dest.clone()),
+        custom_id: Some(id.clone()),
+    };
+    let (index, config) = {
+        let mut g = c.games.borrow_mut();
+        g.custom.push(CustomGame { id: id.clone(), title: name.clone(), cover: file_name });
+        games::save_custom_games(&g.custom);
+        let entry = g.config.entry(key.clone()).or_default();
+        entry.exe = Some(exe.clone());
+        entry.runner = games::default_runner();
+        entry.launch_options.clear();
+        games::save_config(&g.config);
+        if let Some(dir) = Path::new(&exe).parent().filter(|d| d.is_dir()) {
+            g.last_picker_dir = Some(dir.to_path_buf());
+            let _ = crate::util::write_json_atomic(&picker_directory_file(), dir);
+        }
+        g.infos.push(info.clone());
+        (g.infos.len() - 1, g.config.clone())
+    };
+    let tracker = onecc::OneccSave::load();
+    let icon_dir = crate::paths::assets_dir().join("game_icons");
+    let row = make_row(&info, &config, &tracker, &icon_dir);
+    if let Some(all) = c.games.borrow().all.clone() {
+        let _ = all.push_row(row);
+    }
+    api.set_open(false);
+    rebuild_cards(c);
+    spawn_cover_loads(c, vec![(index, dest)]);
+}
+
+fn change_custom_cover(c: &Rc<Ctx>) {
+    let i = c.app.global::<GamesApi>().get_settings_index();
+    if i < 0 {
+        return;
+    }
+    let Some(info) = card_info(c, i as usize) else { return };
+    let Some(id) = info.custom_id.clone() else { return };
+    let settings = c.app.global::<GameSettingsApi>();
+    if settings.get_picker_open() || c.games.borrow().add_picker_open {
+        return;
+    }
+    settings.set_picker_open(true);
+    c.games.borrow_mut().add_picker_open = true;
+    let start_dir = c.games.borrow().last_picker_dir.clone();
+    std::thread::spawn(move || {
+        let picked = filepicker::pick_blocking("Select cover image", COVER_FILTER, "Image files", start_dir.as_deref());
+        post(move |c| {
+            c.games.borrow_mut().add_picker_open = false;
+            c.app.global::<GameSettingsApi>().set_picker_open(false);
+            let i = i as usize;
+            match picked {
+                Picked::File(path) => {
+                    if decode_scaled(&path, COVER_PX).is_none() {
+                        c.message("Could not use that image", "The file could not be read as an image. Choose a PNG or JPG image.");
+                        return;
+                    }
+                    let dir = games::custom_covers_dir();
+                    if std::fs::create_dir_all(&dir).is_err() {
+                        c.message("Could not save the cover image", "The cover image folder could not be created.");
+                        return;
+                    }
+                    let file_name = format!("{id}-{:08x}.{}", rand::random::<u32>(), image_extension(&path));
+                    let dest = dir.join(&file_name);
+                    if std::fs::copy(&path, &dest).is_err() {
+                        c.message("Could not save the cover image", "The cover image could not be copied.");
+                        return;
+                    }
+                    let old = {
+                        let mut g = c.games.borrow_mut();
+                        let Some(entry) = g.custom.iter_mut().find(|g| g.id == id) else {
+                            let _ = std::fs::remove_file(&dest);
+                            return;
+                        };
+                        let old = entry.cover.clone();
+                        entry.cover = file_name;
+                        games::save_custom_games(&g.custom);
+                        if let Some(info) = g.infos.get_mut(i) {
+                            info.cover = Some(dest.clone());
+                        }
+                        old
+                    };
+                    if !old.is_empty() {
+                        let _ = std::fs::remove_file(games::custom_cover_path(&old));
+                    }
+                    let icon = decode_scaled(&dest, 96)
+                        .map(|ic| Image::from_rgba8(to_pixels(&ic)))
+                        .unwrap_or_default();
+                    if let Some(all) = c.games.borrow().all.clone() {
+                        super::update_row(&all, i, |row| {
+                            row.cover = Image::default();
+                            row.grid_cover = Image::default();
+                            row.gray = Image::default();
+                            row.loaded = false;
+                            row.icon = icon;
+                        });
+                        publish_card(c, i);
+                    }
+                    spawn_cover_loads(c, vec![(i, dest)]);
+                }
+                Picked::Cancelled => {}
+                Picked::Unavailable => c.message("No file chooser available", picker_unavailable_text()),
+            }
+        });
+    });
+}
+
+fn remove_custom_game(c: &Rc<Ctx>) {
+    let i = c.app.global::<GamesApi>().get_settings_index();
+    if i < 0 {
+        return;
+    }
+    let Some(info) = card_info(c, i as usize) else { return };
+    let Some(id) = info.custom_id.clone() else { return };
+    let title = info.title.clone();
+    let c2 = c.clone();
+    c.dialog(
+        "Remove custom game",
+        &format!("Remove \"{title}\" from the library? This does not delete the game files."),
+        &[("Remove", ACCENT), ("Cancel", NEUTRAL)],
+        1,
+        Some(Box::new(move |choice| {
+            if choice == 0 {
+                remove_custom_game_now(&c2, &id);
+            }
+        })),
+    );
+}
+
+fn remove_custom_game_now(c: &Rc<Ctx>, id: &str) {
+    let key = games::custom_game_key(id);
+    let Some(i) = c.games.borrow().infos.iter().position(|info| info.key == key) else { return };
+    let cover = {
+        let mut g = c.games.borrow_mut();
+        g.infos.remove(i);
+        let cover = match g.custom.iter().position(|g| g.id == id) {
+            Some(pos) => g.custom.remove(pos).cover,
+            None => String::new(),
+        };
+        games::save_custom_games(&g.custom);
+        g.config.remove(&key);
+        games::save_config(&g.config);
+        cover
+    };
+    if !cover.is_empty() {
+        let _ = std::fs::remove_file(games::custom_cover_path(&cover));
+    }
+    {
+        let mut theme = c.theme.borrow_mut();
+        let before = theme.hidden_games.len();
+        theme.hidden_games.retain(|k| k != &key);
+        if theme.hidden_games.len() != before {
+            theme.save();
+        }
+    }
+    {
+        let list = c.app.global::<GamesApi>();
+        list.set_settings_index(-1);
+        list.set_settings_open(false);
+    }
+    if let Some(all) = c.games.borrow().all.clone() {
+        let _ = all.remove_row(i);
+    }
+    rebuild_cards(c);
+    super::music_ui::config_changed(c);
+}
+
+/// (infos index, key, title) for each shown non-hidden game.
+fn random_pool(c: &Ctx) -> Vec<(usize, String, String)> {
+    // Hidden games stay out of the pool even while "show hidden games" is on.
+    let hidden = c.theme.borrow().hidden_games.clone();
+    let state = c.games.borrow();
+    let mut pool = Vec::new();
+    for &i in &state.visible {
+        let Some(info) = state.infos.get(i) else { continue };
+        if is_hidden(&hidden, &info.key) {
+            continue;
+        }
+        pool.push((i, info.key.clone(), info.title.clone()));
+    }
+    pool
+}
+
+/// Random shot type for a game, avoiding `avoid` when there is another shot
+/// to pick.
+fn pick_shot(key: &str, avoid: Option<&str>) -> Option<String> {
+    use rand::seq::SliceRandom;
+    let shots = onecc::shot_types(key)?;
+    let mut choices: Vec<&str> = shots.iter().copied().filter(|s| Some(*s) != avoid).collect();
+    if choices.is_empty() {
+        choices = shots.to_vec();
+    }
+    choices.choose(&mut rand::thread_rng()).map(|s| s.to_string())
+}
+
+/// Picks a random shown game and shows the result with Launch / Roll again /
+/// Close buttons. Launch asks for a game file when the game has none set.
+fn open_random_game(c: &Rc<Ctx>) {
+    use rand::seq::SliceRandom;
+    let pool = random_pool(c);
+    if pool.is_empty() {
+        let message = if c.games.borrow().infos.is_empty() {
+            "There are no games to pick from."
+        } else {
+            "No non-hidden game is shown. Clear the search or unhide a game."
+        };
+        c.message("Random game", message);
+        return;
+    }
+    let last = c.games.borrow().last_random.clone();
+    let mut candidates: Vec<&(usize, String, String)> = pool.iter().collect();
+    if candidates.len() > 1 {
+        candidates.retain(|(_, key, _)| last.as_deref() != Some(key.as_str()));
+    }
+    let Some((index, key, title)) = candidates.choose(&mut rand::thread_rng()).map(|p| (*p).clone()) else { return };
+    c.games.borrow_mut().last_random = Some(key.clone());
+    c.dialog(
+        "Random game",
+        &title,
+        &[("Launch", ACCENT), ("Roll again", NEUTRAL), ("Close", NEUTRAL)],
+        2,
+        Some(Box::new(move |choice| {
+            let c = ctx();
+            match choice {
+                0 => {
+                    let has_exe = c.games.borrow().config.get(&key).map_or(false, GameEntry::exe_exists);
+                    if has_exe {
+                        launch(&c, index);
+                    } else {
+                        prompt_for_exe(&c, index);
+                    }
+                }
+                1 => open_random_game(&c),
+                _ => {}
+            }
+        })),
+    );
+}
+
+/// Rolls a random shot type for one game and shows the result with Launch /
+/// Roll again / Close buttons. Roll again keeps the same game.
+fn open_random_shot(c: &Rc<Ctx>, index: usize, avoid: Option<String>) {
+    let Some(info) = card_info(c, index) else { return };
+    let Some(shot) = pick_shot(&info.key, avoid.as_deref()) else {
+        c.message("Random shot type", &format!("{} has no shot types in the launcher.", info.title));
+        return;
+    };
+    let message = format!("{}\n\nShot type: {shot}", info.title);
+    c.dialog(
+        "Random shot type",
+        &message,
+        &[("Launch", ACCENT), ("Roll again", NEUTRAL), ("Close", NEUTRAL)],
+        2,
+        Some(Box::new(move |choice| {
+            let c = ctx();
+            match choice {
+                0 => {
+                    close_settings(&c);
+                    let has_exe = c.games.borrow().config.get(&info.key).map_or(false, GameEntry::exe_exists);
+                    if has_exe {
+                        launch(&c, index);
+                    } else {
+                        prompt_for_exe(&c, index);
+                    }
+                }
+                1 => open_random_shot(&c, index, Some(shot.clone())),
+                _ => {}
+            }
+        })),
+    );
+}
+
+fn random_shot_for_settings(c: &Rc<Ctx>) {
+    let i = c.app.global::<GamesApi>().get_settings_index();
+    if i < 0 {
+        return;
+    }
+    open_random_shot(c, i as usize, None);
+}
+
+fn open_game_folder(c: &Rc<Ctx>) {
+    let i = c.app.global::<GamesApi>().get_settings_index();
+    if i < 0 {
+        return;
+    }
+    let Some(info) = card_info(c, i as usize) else { return };
+    let exe = c.games.borrow().config.get(&info.key).and_then(|e| e.exe.clone());
+    let dir = exe
+        .as_deref()
+        .and_then(|e| Path::new(e).parent())
+        .filter(|d| d.is_dir())
+        .map(Path::to_path_buf);
+    let Some(dir) = dir else {
+        c.message("Game folder not found", "The game file does not exist anymore. Choose the game file again.");
+        return;
+    };
+    if let Err(e) = open::that_detached(&dir) {
+        c.message("Could not open the game folder", &format!("{}: {e}", dir.display()));
+    }
+}
+
+fn running_alive(c: &Rc<Ctx>) -> bool {
+    c.games.borrow_mut().running.as_mut().map_or(false, |r| r.proc.alive())
+}
+
+fn launch(c: &Rc<Ctx>, i: usize) {
+    let Some(info) = card_info(c, i) else { return };
+    let entry = c.games.borrow().config.get(&info.key).cloned().unwrap_or_default();
+    let Some(exe) = entry.exe.clone() else { return };
+    let runner = if games::is_pc98(&info.key) {
+        "dosbox-x".to_string()
+    } else if cfg!(windows) {
+        "wine".to_string()
+    } else {
+        games::effective_runner(&entry.runner)
+    };
+
+    if running_alive(c) {
+        let (current_title, same) = {
+            let g = c.games.borrow();
+            let r = g.running.as_ref().unwrap();
+            (r.title.clone(), r.key == info.key)
+        };
+        let (heading, message, confirm) = if same {
+            ("This game is already running".to_string(), format!("{} is already running.", info.title), "Close & Relaunch")
+        } else {
+            ("A game is already running".to_string(), format!("Close {current_title} first and then launch {}?", info.title), "Close Current Game")
+        };
+        c.dialog(
+            &heading,
+            &message,
+            &[(confirm, ACCENT), ("Cancel", NEUTRAL)],
+            1,
+            Some(Box::new(move |choice| {
+                if choice == 0 {
+                    stop_then(&ctx(), Box::new(move || launch(&ctx(), i)));
+                }
+            })),
+        );
+        return;
+    }
+    let proton_missing = |c: &Rc<Ctx>| {
+        c.dialog(
+            &format!("{} is not installed", games::MANAGED_NAME),
+            &format!("Download {0} from the settings for {1} before launching this game with {0}.", games::MANAGED_NAME, info.title),
+            &[("OK", ACCENT)],
+            0,
+            None,
+        )
+    };
+    let dosbox_missing = |c: &Rc<Ctx>| {
+        c.dialog(
+            "DOSBox-X is not installed",
+            "Use the Download DOSBox-X button in the settings, or manually install DOSBox-X and restart the app.",
+            &[("OK", ACCENT)],
+            0,
+            None,
+        )
+    };
+    let steam_app = if games::is_pc98(&info.key) { None } else { games::steam_app_id(Path::new(&exe)) };
+    if steam_app.is_none() && runner == games::MANAGED_RUNNER && !games::managed_installed() {
+        return proton_missing(c);
+    }
+    let plan = if let Some(app_id) = steam_app {
+        games::LaunchPlan { command: games::steam_launch_command(app_id), env: vec![] }
+    } else {
+        match games::build_launch_command(&exe, &entry.launch_options, &runner, &info.key) {
+        Ok(p) => p,
+        Err(LaunchError::DosboxMissing) => return dosbox_missing(c),
+        Err(LaunchError::ProtonMissing) => return proton_missing(c),
+        Err(LaunchError::BadPath) => {
+            return c.message("Unsupported file name", "Rename the disk image so its path contains no double quotes (\"), then select it again.")
+        }
+        }
+    };
+    if plan.command.is_empty() {
+        return;
+    }
+    let session = format!("{:016x}", rand::random::<u64>());
+    let game_dir = Path::new(&exe).parent().map(Path::to_path_buf).unwrap_or_default();
+    let proton = steam_app.is_none() && games::is_proton_runner(&runner);
+    let mut cmd = Command::new(&plan.command[0]);
+    cmd.args(&plan.command[1..]);
+    cmd.env_clear().envs(platform::host_env()).envs(plan.env.iter().cloned());
+    cmd.env(platform::SESSION_ENV_VAR, &session);
+    if game_dir.is_dir() {
+        cmd.current_dir(&game_dir);
+    }
+    cmd.stdin(Stdio::null());
+    if proton {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    } else if cfg!(windows) {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    } else if let Some(log) = games::open_launch_log(&plan.command, &runner, &info.key) {
+        match log.try_clone() {
+            Ok(err) => {
+                cmd.stdout(log).stderr(err);
+            }
+            Err(_) => {
+                cmd.stdout(log);
+            }
+        }
+    }
+    if steam_app.is_some() {
+        platform::no_window(&mut cmd);
+    }
+    platform::detach(&mut cmd);
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            let mut detail = e.to_string();
+            if e.raw_os_error() == Some(740) {
+                detail = "This game needs administrator rights. Start the launcher as administrator, or turn off \"Run this program as an administrator\" in the game's .exe Properties > Compatibility.".into();
+            }
+            if !cfg!(windows) {
+                if let Some(mut log) = games::open_launch_log(&plan.command, &runner, &info.key) {
+                    use std::io::Write;
+                    let _ = writeln!(log, "Could not start: {e}");
+                }
+            }
+            c.dialog(&format!("Could not start {}", info.title), &detail, &[("OK", ACCENT)], 0, None);
+            return;
+        }
+    };
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    if proton {
+        let mut log = games::open_launch_log(&plan.command, &runner, &info.key);
+        let (out, err) = (child.stdout.take(), child.stderr.take());
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        for stream in [out.map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), err.map(|s| Box::new(s) as Box<dyn std::io::Read + Send>)]
+            .into_iter()
+            .flatten()
+        {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stream).lines().map_while(Result::ok) {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        let lines = lines.clone();
+        std::thread::spawn(move || {
+            let ansi = regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
+            for raw in rx {
+                if let Some(log) = log.as_mut() {
+                    use std::io::Write;
+                    let _ = writeln!(log, "{raw}");
+                }
+                let clean = ansi.replace_all(&raw, "").trim().to_string();
+                if !clean.is_empty() {
+                    let mut l = lines.lock().unwrap();
+                    l.push(clean);
+                    let n = l.len();
+                    if n > 6 {
+                        l.drain(..n - 6);
+                    }
+                }
+            }
+        });
+    }
+    // Auto-inject thprac into the game process we just started.
+    if steam_app.is_none() {
+        match crate::thprac::configured() {
+            Some(thprac) => {
+                let pid = child.id();
+                crate::thprac::inject_async(
+                    thprac,
+                    pid,
+                    PathBuf::from(&exe),
+                    info.key.to_string(),
+                    info.title.to_string(),
+                    |result| {
+                        if let Err(e) = result {
+                            post(move |c| c.message("thprac auto-inject failed", &e));
+                        }
+                    },
+                );
+            }
+            None => {
+                let saved = crate::thprac::saved_path();
+                if !saved.trim().is_empty() {
+                    post(move |c| {
+                        c.message(
+                            "thprac auto-inject failed",
+                            &format!("No thprac executable was found at \"{saved}\". Choose the thprac executable again in Settings."),
+                        );
+                    });
+                }
+            }
+        }
+    }
+    let running = Running {
+        proc: match steam_app {
+            Some(app_id) => GameProcess::new(child, session)
+                .watching(Path::new(&exe).parent().map(Path::to_path_buf).unwrap_or_default(), app_id),
+            None => GameProcess::new(child, session),
+        },
+        key: info.key.clone(),
+        title: info.title.clone(),
+        proton,
+        lines,
+        reported: false,
+    };
+    c.games.borrow_mut().running = Some(running);
+    let api = c.app.global::<GamesApi>();
+    api.set_running_key(info.key.clone().into());
+    api.set_running_title(info.title.clone().into());
+    api.set_running_visible(true);
+
+    let poll = slint::Timer::default();
+    poll.start(slint::TimerMode::Repeated, Duration::from_millis(250), || poll_running(&ctx()));
+    c.games.borrow_mut().timers = vec![poll];
+}
+
+fn check_proton_error(c: &Rc<Ctx>) {
+    let report = {
+        let mut g = c.games.borrow_mut();
+        let Some(r) = g.running.as_mut() else { return };
+        match (r.proton, r.proc.exit_status, r.proc.stopping, r.reported) {
+            (true, Some(code), false, false) if code != 0 => {
+                r.reported = true;
+                Some((code, r.lines.lock().unwrap().join("\n")))
+            }
+            _ => None,
+        }
+    };
+    if let Some((code, details)) = report {
+        let details: String = details.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+        c.dialog(
+            "GE-Proton error",
+            &format!("GE-Proton exited with code {code}.\n\n{details}\n\nFull log: {}", games::launch_log_path().display()),
+            &[("OK", ACCENT)],
+            0,
+            None,
+        );
+    }
+}
+
+fn poll_running(c: &Rc<Ctx>) {
+    let alive = running_alive(c);
+    check_proton_error(c);
+    if !alive {
+        finish_running(c);
+    }
+}
+
+fn finish_running(c: &Rc<Ctx>) {
+    let (finished, timers) = {
+        let mut g = c.games.borrow_mut();
+        (g.running.take(), std::mem::take(&mut g.timers))
+    };
+    super::after(0, move || drop(timers));
+    drop(finished);
+    let api = c.app.global::<GamesApi>();
+    api.set_running_visible(false);
+    super::after(400, || {
+        let c = ctx();
+        if c.games.borrow().running.is_none() {
+            c.app.global::<GamesApi>().set_running_key("".into());
+        }
+    });
+}
+
+fn stop_game(c: &Rc<Ctx>) {
+    {
+        let mut g = c.games.borrow_mut();
+        let Some(r) = g.running.as_mut() else { return };
+        r.proc.snapshot_tree();
+        r.proc.signal(false);
+    }
+    let started = Instant::now();
+    let t = slint::Timer::default();
+    t.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
+        let c = ctx();
+        if c.games.borrow().running.is_none() {
+            return;
+        }
+        if !running_alive(&c) {
+            finish_running(&c);
+        } else if started.elapsed() >= Duration::from_millis(1000) {
+            if let Some(r) = c.games.borrow_mut().running.as_mut() {
+                r.proc.signal(true);
+            }
+            finish_running(&c);
+        }
+    });
+    c.games.borrow_mut().timers.push(t);
+}
+
+fn stop_then(c: &Rc<Ctx>, then: Box<dyn FnOnce()>) {
+    if c.games.borrow().running.is_none() {
+        return then();
+    }
+    if let Some(r) = c.games.borrow_mut().running.as_mut() {
+        r.proc.signal(false);
+    }
+    let started = Instant::now();
+    let then = std::cell::RefCell::new(Some(then));
+    let t = slint::Timer::default();
+    t.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
+        let c = ctx();
+        let done = !running_alive(&c) || started.elapsed() >= Duration::from_millis(1500);
+        if !done {
+            return;
+        }
+        if running_alive(&c) {
+            if let Some(r) = c.games.borrow_mut().running.as_mut() {
+                r.proc.signal(true);
+            }
+        }
+        finish_running(&c);
+        if let Some(f) = then.borrow_mut().take() {
+            super::after(0, f);
+        }
+    });
+    c.games.borrow_mut().timers.push(t);
+}
+
+#[allow(dead_code)]
+fn card_index(c: &Ctx, key: &str) -> Option<usize> {
+    index_of(c, key)
+}
+
+#[allow(dead_code)]
+fn cards_len(c: &Ctx) -> usize {
+    cards(c).row_count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_shot_comes_from_the_game_table() {
+        let table = onecc::table("th10").unwrap();
+        for _ in 0..20 {
+            let shot = pick_shot("th10", None).unwrap();
+            assert!(table.shots.contains(&shot.as_str()));
+        }
+        let other = pick_shot("th10", Some("Reimu A")).unwrap();
+        assert_ne!(other, "Reimu A");
+        assert_eq!(pick_shot("custom-abc123", None), None);
+    }
+
+    #[test]
+    fn random_shot_supports_pc98_and_new_classic() {
+        for key in ["th1", "th2", "th3", "th4", "th5", "th6nc"] {
+            let shots = onecc::shot_types(key).unwrap();
+            let shot = pick_shot(key, None).unwrap();
+            assert!(shots.contains(&shot.as_str()), "{key} returned {shot}");
+        }
+        assert_eq!(onecc::shot_types("th6nc"), onecc::shot_types("th6"));
+    }
+
+    #[test]
+    fn unassigned_game_uses_the_last_picker_directory() {
+        let dir = std::env::current_dir().unwrap();
+        let state = GamesState {
+            last_picker_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+
+        assert_eq!(state.picker_start_dir("th06"), Some(dir.as_path()));
+    }
+}

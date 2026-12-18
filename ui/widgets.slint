@@ -1,0 +1,870 @@
+import { Theme, Ease, Icons } from "theme.slint";
+import { ControllerApi, PadButton, PadHint, PadFocusHint } from "controller.slint";
+
+export component Ico inherits Image {
+    in property <color> color: Theme.fg;
+    in property <length> size: 18px;
+    width: size;
+    height: size;
+    colorize: color;
+    image-fit: ImageFit.contain;
+    image-rendering: smooth;
+}
+
+export component PressFeedback {
+    out property <bool> pressed: timer.running;
+    callback released();
+
+    public function press() {
+        if !timer.running { timer.start(); }
+    }
+
+    public function cancel() { timer.stop(); }
+
+    timer := Timer {
+        interval: 95ms;
+        running: false;
+        triggered => {
+            self.stop();
+            root.released();
+        }
+    }
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <length> icon-size: 16px;
+    in property <bool> enabled: true;
+    in property <color> bg: Theme.alpha(Theme.accent, 0.14);
+    in property <color> bg-hover: Theme.alpha(Theme.accent, 0.26);
+    in property <color> bg-pressed: bg-hover;
+    in property <color> fg: Theme.fg;
+    in property <color> fg-hover: fg;
+    in property <color> border: transparent;
+    in property <color> border-hover: border;
+    in property <length> radius: 10px;
+    in property <length> radius-pressed: radius;
+    in property <float> pressed-scale: 0.96;
+    in property <length> h: 36px;
+    in property <length> pad: 14px;
+    in property <length> font-size: Theme.base;
+    in property <int> weight: 600;
+    in property <float> disabled-opacity: 0.5;
+    in property <TextHorizontalAlignment> align: center;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
+    in property <bool> controller-corner-hint;
+    callback clicked();
+    out property <bool> hovered: enabled && (ta.has-hover || keys.has-focus || controller-focused);
+    out property <bool> pressed: enabled && (ta.pressed || key-press.pressed || controller-pressed);
+    private property <bool> controller-outline: controller-corner-hint && enabled && controller-focused && !ControllerApi.hints;
+    key-press := PressFeedback {
+        released => { if root.enabled && keys.has-focus { root.clicked(); } }
+    }
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    min-height: h;
+    preferred-width: lay.preferred-width;
+    min-width: min(lay.preferred-width, 2 * pad + 32px);
+    horizontal-stretch: 0;
+    border-radius: pressed ? radius-pressed : radius;
+    background: pressed ? bg-pressed : hovered ? bg-hover : bg;
+    border-width: controller-outline ? 2px : border == transparent && border-hover == transparent ? 0px : 1px;
+    border-color: controller-outline ? fg-hover : hovered ? border-hover : border;
+    opacity: enabled ? 1.0 : disabled-opacity;
+    transform-scale: pressed ? pressed-scale : 1.0;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate background, border-color { duration: 180ms; easing: ease; }
+    animate border-radius { duration: 220ms; easing: ease; }
+    animate transform-scale { duration: pressed ? 85ms : 240ms; easing: pressed ? ease-out : Ease.spring; }
+    animate opacity { duration: 160ms; }
+
+    lay := HorizontalLayout {
+        padding-left: pad;
+        padding-right: pad;
+        spacing: 8px;
+        alignment: align == TextHorizontalAlignment.center ? LayoutAlignment.center : LayoutAlignment.start;
+        if has-icon: Ico {
+            source: icon;
+            size: icon-size;
+            color: hovered ? fg-hover : fg;
+            y: (parent.height - self.height) / 2;
+        }
+        if text != "": Text {
+            min-width: 0px;
+            text: root.text;
+            color: hovered ? fg-hover : fg;
+            font-size: root.font-size;
+            font-weight: weight;
+            vertical-alignment: center;
+            horizontal-alignment: align;
+            overflow: elide;
+            animate color { duration: 180ms; }
+        }
+        @children
+    }
+
+    if root.controller-corner-hint: PadFocusHint {
+        offered: root.enabled && root.controller-focused;
+        x: root.width - self.badge-width + 4px;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component IconBtn inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 36px;
+    in property <length> icon-size: 18px;
+    in property <color> fg: Theme.fg;
+    in property <color> fg-hover: fg;
+    in property <color> bg: transparent;
+    in property <color> bg-hover: Theme.alpha(Theme.fg, 0.09);
+    in property <length> radius: 8px;
+    in property <bool> enabled: true;
+    in property <bool> checked: false;
+    in property <color> bg-checked: Theme.alpha(Theme.accent, 0.22);
+    in property <color> fg-checked: Theme.accent;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
+    callback clicked();
+    out property <bool> hovered: enabled && (ta.has-hover || controller-focused);
+    private property <bool> down: enabled && (ta.pressed || controller-pressed);
+    width: size;
+    height: size;
+    border-radius: radius;
+    background: checked ? bg-checked : hovered ? bg-hover : bg;
+    opacity: enabled ? 1 : 0.3;
+    transform-scale: down ? 0.9 : 1;
+    animate background { duration: 140ms; }
+    animate transform-scale { duration: down ? 85ms : 160ms; easing: down ? ease-out : Ease.spring; }
+    Ico {
+        source: icon;
+        size: icon-size;
+        color: checked ? fg-checked : root.hovered ? fg-hover : fg;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
+    callback toggled(bool);
+    forward-focus: keys;
+    private property <bool> hot: enabled && (keys.has-focus || pointer.has-hover || controller-focused);
+    private property <bool> down: enabled && (key-press.pressed || pointer.pressed || controller-pressed);
+    key-press := PressFeedback {
+        released => { if root.enabled && keys.has-focus { root.toggle(); } }
+    }
+
+    function toggle() {
+        root.checked = !root.checked;
+        root.toggled(root.checked);
+    }
+
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    width: 42px;
+    height: 24px;
+    border-radius: 12px;
+    background: checked ? (hot ? Theme.accent-hover : Theme.accent) : Theme.alpha(Theme.fg, hot ? 0.30 : 0.18);
+    transform-scale: down ? 0.94 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate transform-scale { duration: down ? 85ms : 180ms; easing: ease-out; }
+    animate background { duration: 160ms; }
+    knob := Rectangle {
+        width: 18px;
+        height: 18px;
+        y: 3px;
+        x: root.checked ? root.width - self.width - 3px : 3px;
+        border-radius: 9px;
+        background: root.checked ? Theme.on-accent : Theme.fg-dim;
+        animate x { duration: 220ms; easing: Ease.soft-spring; }
+        animate background { duration: 160ms; }
+    }
+    pointer := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggle(); }
+    }
+}
+
+export component CheckBox inherits Rectangle {
+    in property <bool> checked;
+    in property <string> text;
+    in property <length> font-size: Theme.base;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
+    callback toggled(bool);
+    forward-focus: keys;
+    key-press := PressFeedback {
+        released => { if keys.has-focus { root.toggled(!root.checked); } }
+    }
+
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    property <bool> hovered: ta.has-hover || keys.has-focus || controller-focused;
+    property <bool> down: ta.pressed || key-press.pressed || controller-pressed;
+    private property <bool> controller-outline: controller-focused && !ControllerApi.hints;
+    height: max(box.height, label.preferred-height) + 6px;
+    preferred-width: box.width + 10px + label.preferred-width;
+    min-width: self.preferred-width;
+    box := Rectangle {
+        x: 0;
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        background: root.checked ? (root.hovered ? Theme.accent-hover : Theme.accent) : root.hovered ? Theme.alpha(Theme.accent, 0.12) : transparent;
+        border-width: root.controller-outline ? 2px : root.checked ? 0px : 1.5px;
+        border-color: root.controller-outline ? Theme.fg : root.hovered ? Theme.accent : Theme.alpha(Theme.fg, 0.35);
+        transform-scale: root.down ? 0.86 : 1;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        animate background, border-color { duration: 160ms; easing: ease-out; }
+        animate transform-scale { duration: 260ms; easing: Ease.spring; }
+        Ico {
+            source: Icons.check;
+            size: 14px;
+            color: Theme.on-accent;
+            opacity: root.checked ? 1 : 0;
+            transform-scale: root.checked ? 1 : 0.3;
+            transform-rotation: root.checked ? 0deg : -45deg;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            animate opacity { duration: 140ms; easing: ease-out; }
+            animate transform-scale { duration: 320ms; easing: Ease.spring; }
+            animate transform-rotation { duration: 320ms; easing: Ease.soft-spring; }
+        }
+        PadFocusHint {
+            offered: root.controller-focused;
+            x: parent.width - self.badge-width + 4px;
+            size: 16px;
+        }
+    }
+    label := Text {
+        x: box.width + 10px;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: 600;
+        color: root.hovered || root.checked ? Theme.fg : Theme.fg-dim;
+        vertical-alignment: center;
+        animate color { duration: 160ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+export component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <length> h: 36px;
+    in property <length> radius: 10px;
+    in property <bool> mono: false;
+    in property <color> bg: Theme.alpha(Theme.fg, 0.07);
+    in property <color> bg-focus: Theme.alpha(Theme.accent, 0.10);
+    in property <bool> error: false;
+    in property <length> font-size: Theme.base;
+    in property <bool> controller-focused;
+    in property <int> controller-digit: -1;
+    callback accepted(string);
+    callback edited(string);
+    out property <bool> has-focus: input.has-focus;
+    public function focus-input() { input.focus(); }
+    public function select-all() { input.select-all(); }
+    height: h;
+    border-radius: radius;
+    background: input.has-focus || controller-focused ? bg-focus : bg;
+    border-width: error ? 1px : 0px;
+    border-color: Theme.danger-text;
+    animate background { duration: 180ms; }
+    ring := Rectangle {
+        border-radius: root.radius;
+        border-width: 2px;
+        border-color: root.controller-focused ? Theme.fg : Theme.accent;
+        opacity: input.has-focus || root.controller-focused ? 1 : 0;
+        animate opacity { duration: 180ms; }
+    }
+    Text {
+        x: 10px;
+        width: parent.width - 20px;
+        text: root.placeholder;
+        visible: input.text == "";
+        color: Theme.alpha(Theme.fg, 0.32);
+        font-italic: true;
+        font-size: root.font-size;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        text <=> root.text;
+        color: Theme.fg;
+        font-size: root.font-size;
+        font-family: mono ? "monospace" : "";
+        vertical-alignment: center;
+        single-line: true;
+        selection-background-color: Theme.alpha(Theme.accent, 0.45);
+        selection-foreground-color: Theme.fg;
+        accepted => { root.accepted(self.text); }
+        edited => { root.edited(self.text); }
+    }
+    if root.controller-digit >= 0: Rectangle {
+        x: 10px + (root.controller-digit + 1) * digit-width.preferred-width;
+        y: parent.height - 6px;
+        width: digit-width.preferred-width;
+        height: 2px;
+        background: Theme.fg;
+        digit-width := Text {
+            visible: false;
+            text: "0";
+            font-family: "monospace";
+            font-size: root.font-size;
+        }
+    }
+}
+
+export component ProgressTrack inherits Rectangle {
+    in property <float> value;
+    in property <bool> pulse: false;
+    in property <color> track: Theme.alpha(Theme.fg, 0.10);
+    in property <color> fill: Theme.accent;
+    height: 6px;
+    border-radius: 3px;
+    background: track;
+    clip: true;
+    property <float> shown: max(0, min(1, value));
+    animate shown { duration: 240ms; easing: ease-out; }
+    Rectangle {
+        x: pulse ? (parent.width + self.width) * mod(animation-tick() / 1400ms, 1.0) - self.width : 0;
+        width: pulse ? parent.width * 0.3 : parent.width * root.shown;
+        height: parent.height;
+        border-radius: 3px;
+        background: root.fill;
+    }
+}
+
+export component Spinner inherits Rectangle {
+    in property <color> fg: white;
+    in property <length> size: 48px;
+    in property <length> thickness: 4px;
+    in property <bool> running: true;
+    width: size;
+    height: size;
+    Rectangle {
+        border-radius: self.width / 2;
+        border-width: root.thickness;
+        border-color: root.fg.with-alpha(0.18);
+    }
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.fg;
+        stroke-width: root.thickness;
+        stroke-line-cap: round;
+        commands: "M 50 4 A 46 46 0 0 1 96 50";
+        transform-rotation: root.running ? mod(animation-tick() / 900ms, 1.0) * 360deg : 0deg;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+    }
+}
+
+export component Marquee inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: Theme.fg;
+    in property <length> font-size: Theme.base;
+    in property <int> weight: 400;
+    in property <bool> active: false;
+    in property <TextHorizontalAlignment> align: left;
+    property <string> gap: "      ·      ";
+    property <length> text-w: probe.preferred-width;
+    property <bool> overflowing: text-w > root.width + 0.5px;
+    property <bool> running: active && overflowing;
+    property <duration> started: 0ms;
+    property <length> period: probe2.preferred-width;
+    height: probe.preferred-height;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    clip: true;
+    changed running => {
+        started = animation-tick();
+    }
+    probe := Text {
+        visible: false;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.weight;
+    }
+    probe2 := Text {
+        visible: false;
+        text: root.text + root.gap;
+        font-size: root.font-size;
+        font-weight: root.weight;
+    }
+    if !running: Text {
+        width: root.width;
+        text: root.text;
+        color: root.fg;
+        font-size: root.font-size;
+        font-weight: root.weight;
+        horizontal-alignment: root.align;
+        overflow: elide;
+        animate color { duration: 500ms; }
+    }
+    if running: Text {
+        property <float> elapsed: max(0, (animation-tick() - root.started) / 1s - 0.9);
+        x: -1px * mod(elapsed * 30, root.period / 1px);
+        width: self.preferred-width;
+        text: root.text + root.gap + root.text;
+        color: root.fg;
+        font-size: root.font-size;
+        font-weight: root.weight;
+    }
+}
+
+export struct MenuItem {
+    text: string,
+    enabled: bool,
+}
+
+export component ScrollBox inherits Flickable {
+    out property <length> offset: -self.content-y;
+    out property <length> max-offset: max(0px, self.content-height - self.height);
+    private property <length> motion-start;
+    private property <length> motion-target;
+    private property <duration> motion-time;
+    private property <duration> motion-duration;
+
+    content-width: self.width;
+    mouse-drag-pan-enabled: true;
+    flicked => { motion.stop(); }
+
+    public function scroll-to(y: length) {
+        motion.stop();
+        self.content-y = -clamp(y, 0px, self.max-offset);
+    }
+
+    public function reveal-range(top: length, bottom: length) {
+        let target = motion.running ? clamp(self.motion-target, 0px, self.max-offset) : self.offset;
+        if top < target {
+            self.ease-to(top);
+        } else if bottom > target + self.height {
+            self.ease-to(bottom - self.height);
+        }
+    }
+
+    function ease-to(y: length) {
+        let target = clamp(y, 0px, self.max-offset);
+        if motion.running && target == self.motion-target { return; }
+        let start = self.offset;
+        if abs(target - start) < 0.5px {
+            self.scroll-to(target);
+            return;
+        }
+        self.content-y = -start;
+        self.motion-start = start;
+        self.motion-target = target;
+        self.motion-time = animation-tick();
+        self.motion-duration = clamp(110ms + abs(target - start) / 1px * 0.4ms, 140ms, 240ms);
+        if !motion.running { motion.start(); }
+    }
+
+    motion := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            let t = clamp((animation-tick() - root.motion-time) / root.motion-duration, 0, 1);
+            let target = clamp(root.motion-target, 0px, root.max-offset);
+            let eased = 1 - pow(1 - t, 3);
+            root.content-y = -clamp(root.motion-start + (target - root.motion-start) * eased, 0px, root.max-offset);
+            if t >= 1 { self.stop(); }
+        }
+    }
+}
+
+export global WindowInfo {
+    in-out property <bool> menu-open: false;
+    in-out property <length> width;
+    in-out property <length> height;
+}
+
+export component Dropdown inherits Rectangle {
+    in property <[MenuItem]> items;
+    in property <int> current: 0;
+    in property <length> h: 38px;
+    in property <length> radius: h / 2;
+    in property <color> bg: Theme.mu-secondary-container;
+    in property <color> fg: Theme.mu-on-primary-container;
+    in property <color> hover-tint: Theme.alpha(Theme.mu-primary, 0.10);
+    in property <color> popup-bg: Theme.mu-surface-high;
+    in property <color> popup-fg: Theme.mu-text;
+    in property <color> popup-selected: Theme.mu-secondary-container;
+    in property <color> popup-selected-fg: Theme.mu-on-primary-container;
+    in property <color> popup-hover: Theme.alpha(Theme.mu-primary, 0.10);
+    in property <bool> centered: true;
+    in property <length> font-size: Theme.base;
+    in property <length> popup-radius: 22px;
+    in property <length> row-radius: 20px;
+    in property <length> min-popup-width: 200px;
+    in property <length> max-popup-height: 420px;
+    in property <{width: length, height: length}> window-size;
+    in property <int> reset-generation;
+    in property <int> open-request;
+    in property <bool> selected-by-controller;
+    in property <bool> controller-pressed;
+    callback selected(int);
+    property <bool> open: false;
+    property <bool> reveal: false;
+    property <int> pending: -1;
+    property <int> pointed: -1;
+    forward-focus: trigger;
+    border-width: selected-by-controller || trigger.has-focus ? 2px : 0px;
+    border-color: Theme.fg;
+    private property <bool> hot: ta.has-hover || trigger.has-focus || selected-by-controller;
+    private property <bool> down: ta.pressed || controller-pressed;
+    private property <int> pressed-index: -1;
+    row-press := PressFeedback {
+        released => { root.choose(root.pressed-index); }
+    }
+    transform-scale: down ? 0.98 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate transform-scale { duration: down ? 85ms : 200ms; easing: ease-out; }
+
+    public function show-menu() {
+        if popup.is-open || root.items.length == 0 { return; }
+        closer.running = false;
+        root.reveal = false;
+        root.open = true;
+        root.pointed = clamp(root.current, 0, root.items.length - 1);
+        popup.show();
+        WindowInfo.menu-open = true;
+        opener.running = true;
+    }
+
+    function close-now() {
+        if !popup.is-open { return; }
+        closer.running = false;
+        opener.running = false;
+        row-press.cancel();
+        root.open = false;
+        root.reveal = false;
+        popup.close();
+        WindowInfo.menu-open = false;
+    }
+
+    function choose(index: int) {
+        if root.open && index >= 0 && index < root.items.length && root.items[index].enabled {
+            root.pending = index;
+            root.close-animated();
+        }
+    }
+    property <length> win-w: WindowInfo.width;
+    property <length> win-h: WindowInfo.height;
+    changed reset-generation => { root.close-now(); }
+    changed open-request => { root.show-menu(); }
+    changed window-size => {
+        root.close-now();
+    }
+    changed win-w => {
+        root.close-now();
+    }
+    changed win-h => {
+        root.close-now();
+    }
+    function close-animated() {
+        if !popup.is-open || closer.running { return; }
+        opener.running = false;
+        row-press.cancel();
+        root.open = false;
+        root.reveal = false;
+        closer.running = true;
+    }
+    opener := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.reveal = true;
+        }
+    }
+    closer := Timer {
+        interval: 190ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            popup.close();
+            WindowInfo.menu-open = false;
+        }
+    }
+    changed pending => {
+        if root.pending >= 0 {
+            root.selected(root.pending);
+            root.pending = -1;
+        }
+    }
+    height: h;
+    border-radius: radius;
+    background: bg;
+    animate background { duration: 300ms; }
+    Rectangle {
+        border-radius: root.radius;
+        background: root.down || root.open ? Theme.alpha(Theme.mu-primary, 0.16) : root.hot ? root.hover-tint : transparent;
+        animate background { duration: root.down ? 85ms : 200ms; }
+    }
+    HorizontalLayout {
+        padding-left: 14px + (root.centered ? dropdown-hint.width : 0px);
+        padding-right: 14px + dropdown-hint.width;
+        spacing: 8px;
+        if centered: Rectangle { width: 16px; }
+        Text {
+            text: root.current >= 0 && root.current < root.items.length ? root.items[root.current].text : "";
+            color: root.fg;
+            font-weight: 700;
+            font-size: root.font-size;
+            vertical-alignment: center;
+            horizontal-alignment: root.centered ? center : left;
+            overflow: elide;
+            animate color { duration: 300ms; }
+        }
+        Ico {
+            y: (parent.height - self.height) / 2;
+            source: Icons.chevron-down;
+            size: 16px;
+            color: root.fg;
+            opacity: root.hot || root.open ? 1 : 0.8;
+            transform-rotation: root.open ? 180deg : 0deg;
+            animate opacity { duration: 155ms; }
+            animate transform-rotation { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+        }
+    }
+    dropdown-hint := PadHint {
+        button: PadButton.south;
+        offered: root.selected-by-controller && root.items.length > 0 && !root.open;
+        x: root.width - self.width - 14px;
+        y: (root.height - self.height) / 2;
+        ink: root.fg;
+        surface: root.bg;
+        gap: 4px;
+    }
+    trigger := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.show-menu(); }
+                return accept;
+            }
+            reject
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.show-menu(); }
+        }
+    }
+    popup := PopupWindow {
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        width: WindowInfo.width;
+        height: WindowInfo.height;
+        close-policy: no-auto-close;
+        forward-focus: pfs;
+        TouchArea {
+            clicked => { root.close-animated(); }
+            scroll-event(e) => { accept }
+        }
+        init => {
+            pfs.focus();
+            list-scroll.scroll-to(root.current * 44px - 120px);
+        }
+        pfs := FocusScope {
+            private property <length> anchor-y: root.absolute-position.y;
+            private property <length> below-y: anchor-y + root.height + 6px;
+            private property <length> room-below: max(0px, WindowInfo.height - below-y - 6px);
+            private property <length> room-above: max(0px, anchor-y - 12px);
+            private property <length> desired-height: min(list.preferred-height, root.max-popup-height);
+            private property <bool> below: room-below >= desired-height || room-below >= room-above;
+            x: clamp(root.absolute-position.x, 6px, max(6px, WindowInfo.width - self.width - 6px));
+            y: below ? below-y : anchor-y - self.height - 6px;
+            width: min(max(0px, WindowInfo.width - 12px), max(root.min-popup-width, root.width));
+            height: min(desired-height, below ? room-below : room-above);
+            key-pressed(e) => {
+                if e.text == Key.Escape { root.close-animated(); return accept; }
+                if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    if root.open && !row-press.pressed {
+                        root.pointed = clamp(root.pointed + (e.text == Key.UpArrow ? -1 : 1), 0, root.items.length - 1);
+                        let y = 6px + root.pointed * 44px;
+                        list-scroll.reveal-range(y, y + 44px);
+                    }
+                    return accept;
+                }
+                if e.text == Key.Return || e.text == Key.Space {
+                    if !e.repeat && root.open && !row-press.pressed && root.pointed >= 0
+                        && root.pointed < root.items.length && root.items[root.pointed].enabled {
+                        root.pressed-index = root.pointed;
+                        row-press.press();
+                    }
+                    return accept;
+                }
+                reject
+            }
+            Rectangle {
+                y: 0;
+                height: root.reveal ? parent.height : 0px;
+                border-radius: root.popup-radius;
+                background: root.popup-bg;
+                border-width: 1px;
+                border-color: Theme.alpha(root.popup-fg, 0.10);
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-y: 10px;
+                drop-shadow-color: #00000057;
+                opacity: root.reveal ? 1 : 0;
+                animate height { duration: root.reveal ? 320ms : 180ms; easing: root.reveal ? cubic-bezier(0.2, 0.9, 0.25, 1.04) : cubic-bezier(0.4, 0, 1, 1); }
+                animate opacity { duration: root.reveal ? 90ms : 80ms; delay: root.reveal ? 0ms : 110ms; }
+                clip: true;
+                list-scroll := ScrollBox {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: pfs.height;
+                    content-height: list.preferred-height;
+                    interactive: root.reveal;
+                    list := VerticalLayout {
+                        width: list-scroll.width;
+                        height: self.preferred-height;
+                        padding: 6px;
+                        spacing: 4px;
+                        for item[i] in root.items: Rectangle {
+                            height: max(40px, label.preferred-height + 12px);
+                            opacity: root.reveal ? 1 : 0;
+                            property <bool> down: rta.pressed || (row-press.pressed && i == root.pressed-index);
+                            transform-scale: self.down ? 0.96 : root.reveal ? 1 : 0.92;
+                            transform-origin: { x: self.width / 2, y: 0 };
+                            animate opacity { duration: root.reveal ? 200ms : 90ms; delay: root.reveal ? 70ms + min(i, 10) * 26ms : 0ms; easing: ease-out; }
+                            animate transform-scale { duration: self.down ? 85ms : root.reveal ? 360ms : 90ms; delay: root.reveal && !self.down ? 70ms + min(i, 10) * 26ms : 0ms; easing: root.reveal ? cubic-bezier(0.34, 1.56, 0.64, 1) : ease-in; }
+                            border-radius: root.row-radius;
+                            border-width: i == root.pointed && item.enabled ? 1px : 0px;
+                            border-color: Theme.alpha(root.popup-fg, 0.72);
+                            background: self.down ? Theme.mix(root.popup-selected, root.popup-fg, 0.09)
+                                : (rta.has-hover || i == root.pointed) && item.enabled ? root.popup-hover
+                                : i == root.current ? root.popup-selected : transparent;
+                            animate background { duration: 150ms; }
+                            label := Text {
+                                x: 12px;
+                                width: parent.width - 24px;
+                                text: item.text;
+                                color: !item.enabled ? Theme.alpha(root.popup-fg, 0.6) : i == root.current ? root.popup-selected-fg : root.popup-fg;
+                                font-size: item.enabled ? root.font-size : root.font-size * 0.92;
+                                font-weight: item.enabled ? 700 : 500;
+                                horizontal-alignment: root.centered ? center : left;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            rta := TouchArea {
+                                enabled: item.enabled;
+                                mouse-cursor: item.enabled ? pointer : default;
+                                clicked => { root.choose(i); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Scrim inherits Rectangle {
+    in property <bool> shown;
+    in property <float> strength: 0.42;
+    callback dismiss();
+    background: black;
+    opacity: shown ? strength : 0;
+    visible: self.opacity > 0.001;
+    animate opacity { duration: 220ms; easing: ease-out; }
+    TouchArea {
+        enabled: root.shown;
+        clicked => { root.dismiss(); }
+        scroll-event(e) => { accept }
+    }
+}
+
+export component WrapText inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: Theme.base;
+    in property <int> weight: 400;
+    in property <color> ink: Theme.fg;
+    in property <TextHorizontalAlignment> align: left;
+    property <float> lines: max(1, ceil(probe.preferred-width * 1.08 / max(1px, root.width)));
+    preferred-height: probe.preferred-height * lines;
+    min-height: probe.preferred-height * lines;
+    Text {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.weight;
+        color: root.ink;
+        wrap: word-wrap;
+        horizontal-alignment: root.align;
+        vertical-alignment: top;
+    }
+    probe := Text {
+        visible: false;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.weight;
+    }
+}

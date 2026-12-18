@@ -1,0 +1,330 @@
+import { Theme, Ease } from "theme.slint";
+import { ScrollBox, ProgressTrack } from "widgets.slint";
+
+export struct StatTerm {
+    name: string,
+    count: int,
+    // true for 1CC (accent colour), false for other clear terms (gold).
+    accent: bool,
+}
+
+export struct StatGame {
+    key: string,
+    title: string,
+    cleared: int,
+    total: int,
+    progress: float,
+    complete: bool,
+    started: bool,
+}
+
+export global StatsApi {
+    in-out property <[StatTerm]> terms-left;
+    in-out property <[StatTerm]> terms-right;
+    in-out property <[StatGame]> games;
+    in-out property <int> total-cleared: 0;
+    in-out property <int> total-cells: 0;
+    in-out property <int> games-complete: 0;
+    in-out property <int> games-started: 0;
+    in-out property <int> total-games: 0;
+    in-out property <int> overall-percent: 0;
+    in-out property <float> overall: 0;
+    in-out property <int> custom-notes: 0;
+}
+
+component StatSummaryCard inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    in property <string> sub;
+    in property <bool> has-bar: false;
+    in property <float> bar: 0;
+    in property <color> value-color: Theme.fg;
+
+    horizontal-stretch: 1;
+    height: 112px;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.alpha(Theme.fg, 0.08);
+    background: Theme.alpha(Theme.fg, 0.035);
+
+    Text {
+        x: 16px;
+        y: 13px;
+        text: root.title;
+        font-size: Theme.base * 0.82;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        color: Theme.alpha(Theme.fg, 0.52);
+    }
+    Text {
+        x: 16px;
+        y: 36px;
+        text: root.value;
+        font-size: Theme.base * 1.72;
+        font-weight: 800;
+        color: root.value-color;
+    }
+    Text {
+        x: 16px;
+        y: 71px;
+        width: parent.width - 32px;
+        text: root.sub;
+        font-size: Theme.base * 0.8;
+        font-weight: 500;
+        color: Theme.alpha(Theme.fg, 0.48);
+        overflow: elide;
+    }
+    if root.has-bar: ProgressTrack {
+        x: 16px;
+        y: 92px;
+        width: parent.width - 32px;
+        value: root.bar;
+    }
+}
+
+component StatTermCell inherits Rectangle {
+    in property <StatTerm> term;
+
+    horizontal-stretch: 1;
+    height: 38px;
+    vertical-stretch: 0;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: term.accent
+        ? Theme.alpha(Theme.accent, 0.34)
+        : Theme.alpha(#f0b84a, term.count > 0 ? 0.34 : 0.10);
+    background: term.accent
+        ? Theme.alpha(Theme.accent, 0.15)
+        : Theme.alpha(#f0b84a, term.count > 0 ? 0.14 : 0.035);
+
+    Text {
+        x: 12px;
+        width: parent.width - 70px;
+        height: parent.height;
+        text: term.name;
+        font-size: Theme.base * 0.92;
+        font-weight: term.count > 0 ? 800 : 600;
+        color: term.accent
+            ? Theme.mix(Theme.accent, white, 0.32)
+            : term.count > 0
+                ? Theme.mix(#f0b84a, white, 0.28)
+                : Theme.alpha(Theme.fg, 0.5);
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - self.width - 12px;
+        height: parent.height;
+        text: term.count + "";
+        font-size: Theme.base * 0.96;
+        font-weight: 800;
+        color: term.count > 0
+            ? Theme.alpha(Theme.fg, 0.92)
+            : Theme.alpha(Theme.fg, 0.32);
+        vertical-alignment: center;
+    }
+}
+
+component StatsTermsCard inherits Rectangle {
+    preferred-height: col.preferred-height;
+    vertical-stretch: 0;
+
+    card := Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.alpha(Theme.fg, 0.08);
+        background: Theme.alpha(Theme.fg, 0.035);
+
+        col := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: self.preferred-height;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 14px;
+            padding-bottom: 14px;
+            spacing: 10px;
+
+            Text {
+                text: "Clear terms";
+                font-size: Theme.base * 1.12;
+                font-weight: 700;
+                color: Theme.fg;
+            }
+            Text {
+                text: "Typing any of these (or their long forms) lights the cell up and counts it as cleared";
+                font-size: Theme.base * 0.82;
+                font-weight: 500;
+                color: Theme.alpha(Theme.fg, 0.48);
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+                    alignment: start;
+                    for term in StatsApi.terms-left: StatTermCell { term: term; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+                    alignment: start;
+                    for term in StatsApi.terms-right: StatTermCell { term: term; }
+                }
+            }
+        }
+    }
+}
+
+component StatsGamesCard inherits Rectangle {
+    preferred-height: col.preferred-height;
+    vertical-stretch: 0;
+
+    card := Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.alpha(Theme.fg, 0.08);
+        background: Theme.alpha(Theme.fg, 0.035);
+
+        col := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: self.preferred-height;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 14px;
+            padding-bottom: 14px;
+            spacing: 8px;
+
+            Text {
+                text: "Per-game progress";
+                font-size: Theme.base * 1.12;
+                font-weight: 700;
+                color: Theme.fg;
+            }
+            for game[i] in StatsApi.games: Rectangle {
+                height: 46px;
+                border-radius: 8px;
+                background: mod(i, 2) == 1 ? Theme.alpha(Theme.fg, 0.025) : transparent;
+
+                Text {
+                    x: 10px;
+                    y: 4px;
+                    width: parent.width - 230px;
+                    text: game.title;
+                    font-size: Theme.base * 0.93;
+                    font-weight: 600;
+                    color: game.started ? Theme.alpha(Theme.fg, 0.92) : Theme.alpha(Theme.fg, 0.5);
+                    overflow: elide;
+                }
+                Text {
+                    x: parent.width - self.width - 10px;
+                    y: 4px;
+                    text: game.cleared + " / " + game.total + "   ·   "
+                        + (game.complete ? "Complete" : game.started ? "In progress" : "Not started");
+                    font-size: Theme.base * 0.8;
+                    font-weight: 700;
+                    color: game.complete
+                        ? Theme.running-green
+                        : game.started
+                            ? Theme.alpha(Theme.fg, 0.72)
+                            : Theme.alpha(Theme.fg, 0.36);
+                }
+                ProgressTrack {
+                    x: 10px;
+                    y: 30px;
+                    width: parent.width - 20px;
+                    value: game.progress;
+                    fill: game.complete ? Theme.running-green : Theme.accent;
+                }
+            }
+        }
+    }
+}
+
+export component StatsPage inherits Rectangle {
+    in property <bool> enabled: true;
+    background: Theme.bg;
+    animate background { duration: 300ms; }
+
+    private property <length> side-pad: 30px;
+    private property <length> content-top: header.y + header.preferred-height + 12px;
+
+    header := Text {
+        x: root.side-pad;
+        y: 12px;
+        text: "Stats";
+        font-size: Theme.base * 2.2;
+        font-weight: 800;
+        color: Theme.fg;
+        animate color { duration: 300ms; }
+    }
+
+    subtitle := Text {
+        x: header.x + header.preferred-width + 16px;
+        y: header.y + (header.preferred-height - self.height) / 2 + 2px;
+        text: "Clear tracker overview  ·  saved automatically";
+        font-size: Theme.base * 0.9;
+        font-weight: 500;
+        color: Theme.alpha(Theme.fg, 0.48);
+    }
+
+    scroller := ScrollBox {
+        y: root.content-top;
+        height: root.height - self.y;
+        interactive: root.enabled;
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            width: root.width;
+            height: self.preferred-height;
+            padding-left: root.side-pad;
+            padding-right: root.side-pad;
+            padding-top: 12px;
+            padding-bottom: 28px;
+            spacing: 16px;
+            alignment: start;
+
+            HorizontalLayout {
+                height: 112px;
+                spacing: 14px;
+
+                StatSummaryCard {
+                    title: "OVERALL PROGRESS";
+                    value: StatsApi.overall-percent + "%";
+                    sub: StatsApi.total-cleared + " / " + StatsApi.total-cells + " clear cells";
+                    has-bar: true;
+                    bar: StatsApi.overall;
+                    value-color: StatsApi.overall-percent > 0 ? Theme.mix(Theme.accent, white, 0.32) : Theme.fg;
+                }
+                StatSummaryCard {
+                    title: "GAMES COMPLETE";
+                    value: StatsApi.games-complete + " / " + StatsApi.total-games;
+                    sub: StatsApi.games-complete > 0 ? "Every cell in these games is cleared" : "No game fully cleared yet";
+                    value-color: StatsApi.games-complete > 0 ? Theme.running-green : Theme.fg;
+                }
+                StatSummaryCard {
+                    title: "GAMES STARTED";
+                    value: StatsApi.games-started + " / " + StatsApi.total-games;
+                    sub: StatsApi.total-games - StatsApi.games-started + " games not started yet";
+                }
+                StatSummaryCard {
+                    title: "CUSTOM NOTES";
+                    value: StatsApi.custom-notes + "";
+                    sub: "Cells with free-form notes";
+                }
+            }
+
+            StatsTermsCard {}
+            StatsGamesCard {}
+        }
+    }
+}
