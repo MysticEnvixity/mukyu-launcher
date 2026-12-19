@@ -8,6 +8,12 @@
   <b>Community fork maintained by <a href="https://github.com/MysticEnvixity">MysticEnvixity</a></b>
 </p>
 
+<h2 align="center">⚠️ THIS PROJECT WAS MADE WITH AI ⚠️</h2>
+
+<p align="center">
+  <b>AI tools (Freebuff) wrote the code, docs and builds for this fork. See the <a href="DISCLOSURE.md">AI disclosure</a>.</b>
+</p>
+
 <p align="center">
   <a href="../../releases/latest"><img alt="Latest release" src="https://badgen.net/github/release/MysticEnvixity/mukyu-launcher/latest?label=release&amp;labelColor=30262e&amp;color=963f89"></a>
   <img alt="Platforms" src="https://badgen.net/badge/platform/Linux%20%7C%20Windows/594b61?labelColor=30262e">
@@ -71,18 +77,18 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
 - This fork is maintained by [MysticEnvixity](https://github.com/MysticEnvixity). The original project is [Lyrilika/mukyu-launcher](https://github.com/Lyrilika/mukyu-launcher).
 - Mukyu Launcher does **not** distribute games or music files. You need your own copies of the games.
 - Gensokyo Radio is an external service. Its availability and content are controlled by its operators.
-- [AI disclosure](DISCLOSURE.md)
+- This project was made with AI. See the [AI disclosure](DISCLOSURE.md).
 
 ## Installation
 
 ### Download (Recommended)
 
-Ready-to-run Windows builds for version 2.0.2 are in this repository:
+Ready-to-run Windows builds for version 2.0.2 are on the [latest release](../../releases/latest) as zip files, and in the [x64 folder](x64) and [x86 folder](x86) of this repository.
 
-- **64-bit Windows (x64):** download the [x64 folder](x64) and run `MukyuLauncher.exe` inside it.
-- **32-bit Windows (x86):** download the [x86 folder](x86) and run `MukyuLauncher.exe` inside it.
+- **64-bit Windows (x64):** download `Mukyu_Launcher_2.0.2_x64.zip` from the latest release (or the x64 folder), extract it, and run `MukyuLauncher.exe` inside it.
+- **32-bit Windows (x86):** download `Mukyu_Launcher_2.0.2_x86.zip` from the latest release (or the x86 folder), extract it, and run `MukyuLauncher.exe` inside it.
 
-Keep all files in the folder together. Linux builds and Windows installers are on the [latest release](../../releases/latest) page.
+Keep all files in the folder together. Do not move `MukyuLauncher.exe` away from the `assets` and `tools` folders.
 
 ### Build from source
 

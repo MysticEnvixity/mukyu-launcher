@@ -1,6 +1,11 @@
 Mukyu Launcher 2.0.2 - 64-bit Windows (x64)
 ==========================================
 
+THIS PROJECT WAS MADE WITH AI.
+AI tools (Freebuff) wrote the code, docs and builds for this fork.
+See DISCLOSURE.md in this folder or:
+https://github.com/MysticEnvixity/mukyu-launcher/blob/main/DISCLOSURE.md
+
 How to run:
 1. Extract this whole folder. Keep all files and subfolders together.
 2. Open MukyuLauncher.exe.

@@ -14,6 +14,9 @@ music player and BGM playback, Print Works reader, theming, controller support,
 updates, packaging and upstream tooling - is the work of the upstream project and
 its contributors. This fork only adds to it.
 
+**This fork and its 2.0.2 changes were made with AI tools (Freebuff).** See
+[DISCLOSURE.md](DISCLOSURE.md) for details.
+
 This fork is not affiliated with or endorsed by the upstream project or its
 maintainers. When reporting bugs that also exist upstream, please consider
 reporting them to [upstream issues](https://github.com/Lyrilika/mukyu-launcher/issues)
