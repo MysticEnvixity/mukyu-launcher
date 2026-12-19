@@ -16,11 +16,11 @@
 
 <p align="center">
   <a href="../../releases/latest"><img alt="Latest release" src="https://badgen.net/github/release/MysticEnvixity/mukyu-launcher/latest?label=release&amp;labelColor=30262e&amp;color=963f89"></a>
-  <img alt="Platforms" src="https://badgen.net/badge/platform/Linux%20%7C%20Windows/594b61?labelColor=30262e">
+  <img alt="Platforms" src="https://badgen.net/badge/platform/Windows%20x64%20%7C%20x86%20%7C%20arm64/594b61?labelColor=30262e">
 </p>
 
 <p align="center">
-  <b>A multi-purpose Touhou launcher made for Linux. (with windows 10/11 support)</b>
+  <b>A multi-purpose Touhou launcher for Windows (x64, x86 and arm64). Linux is build-from-source only.</b>
 </p>
 
 Mukyu Launcher brings your Touhou collection and related media into one app: launch your games, listen to [Gensokyo Radio](https://gensokyoradio.net/) or the music from your own game files, and download and read official Touhou print works.
@@ -93,7 +93,7 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
 
 ### Download (Recommended)
 
-Ready-to-run Windows builds for version 2.0.2 are on the [latest release](../../releases/latest) as Setup installers. The unzipped x64 and x86 builds are also in the [x64 folder](x64) and [x86 folder](x86) of this repository.
+Ready-to-run Windows builds for version 2.0.2 are on the [latest release](../../releases/latest) as Setup installers. The ready-to-run x64 and x86 builds are also in the [x64 folder](x64) and [x86 folder](x86) of this repository.
 
 - **64-bit Windows (x64):** run `Mukyu_Launcher_Setup.exe` from the latest release.
 - **64-bit Windows on ARM (arm64):** run `Mukyu_Launcher_Setup_arm64.exe` from the latest release.

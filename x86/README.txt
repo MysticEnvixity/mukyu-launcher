@@ -7,8 +7,13 @@ See DISCLOSURE.md in this folder or:
 https://github.com/MysticEnvixity/mukyu-launcher/blob/main/DISCLOSURE.md
 
 How to run:
-1. Extract this whole folder. Keep all files and subfolders together.
-2. Open MukyuLauncher.exe.
+1. Open MukyuLauncher.exe.
+2. Keep all files and subfolders together if you move this folder.
+
+Windows Setup files on the Releases page:
+- x64: Mukyu_Launcher_Setup.exe
+- x86: Mukyu_Launcher_Setup_x86.exe
+- arm64: Mukyu_Launcher_Setup_arm64.exe
 
 System: Windows 10 or 11 (32-bit or 64-bit).
 
