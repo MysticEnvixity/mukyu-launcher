@@ -31,7 +31,17 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
 <table width="100%">
   <tr>
     <td width="50%" align="center" valign="top">
-      <a href=".github/screenshots/game-library.jpg"><img src=".github/screenshots/game-library.jpg" alt="Game library showing Touhou mainline games and spin-offs" width="100%"></a>
+      <a href=".github/screenshots/clears-tracker.jpg"><img src=".github/screenshots/clears-tracker.jpg" alt="Clears tracker with next-clear suggestions, filters, import and export buttons and per-game clear tables" width="100%"></a>
+      <br><b>Clears tracker</b>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <a href=".github/screenshots/stats.jpg"><img src=".github/screenshots/stats.jpg" alt="Stats tab showing overall progress, clear terms and per-game progress bars" width="100%"></a>
+      <br><b>Stats tab</b>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <a href=".github/screenshots/game-library.jpg"><img src=".github/screenshots/game-library.jpg" alt="Game library showing Touhou games with clear counts, Random game and Search" width="100%"></a>
       <br><b>Game library</b>
     </td>
     <td width="50%" align="center" valign="top">
