@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 TAG="${1:?release tag, e.g. v1.2.6}"
-REPO="${2:-Lyrilika/mukyu-launcher}"
+REPO="${2:-MysticEnvixity/mukyu-launcher}"
 BASE="https://github.com/$REPO/releases/download/$TAG"
 
 appimage() {

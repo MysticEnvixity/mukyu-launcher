@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::paths;
 
-pub const REPO: &str = "Lyrilika/mukyu-launcher";
+pub const REPO: &str = "MysticEnvixity/mukyu-launcher";
 const APPIMAGE_ARCH: &str = if cfg!(target_arch = "aarch64") {
     "aarch64"
 } else if cfg!(target_arch = "x86") {

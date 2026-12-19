@@ -18,6 +18,6 @@
   </description>
 
   <launchable type="desktop-id">mukyulauncher.desktop</launchable>
-  <url type="homepage">https://github.com/Lyrilika/mukyu-launcher</url>
-  <url type="bugtracker">https://github.com/Lyrilika/mukyu-launcher/issues</url>
+  <url type="homepage">https://github.com/MysticEnvixity/mukyu-launcher</url>
+  <url type="bugtracker">https://github.com/MysticEnvixity/mukyu-launcher/issues</url>
 </component>

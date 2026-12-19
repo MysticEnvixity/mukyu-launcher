@@ -101,7 +101,7 @@ esac
 curl -fsSL -o "$TOOL" "https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-$TOOL_ARCH.AppImage"
 chmod +x "$TOOL"
 install -m 755 "$ROOT/packaging/appimage/runtime-$ARCH" "$WORK/runtime-$ARCH"
-REPO="${GITHUB_REPOSITORY:-Lyrilika/mukyu-launcher}"
+REPO="${GITHUB_REPOSITORY:-MysticEnvixity/mukyu-launcher}"
 UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO##*/}|latest|$NAME.AppImage.zsync"
 rm -f "$OUT/$NAME.AppImage" "$OUT/$NAME.AppImage.zsync"
 (cd "$OUT" && ARCH=$ARCH "$TOOL" --appimage-extract-and-run --no-appstream --runtime-file "$WORK/runtime-$ARCH" \

@@ -1,0 +1,140 @@
+Mukyu Launcher — third-party notices
+
+License scope
+=============
+Mukyu Launcher's original code is licensed under GNU AGPL version 3 or, at
+your option, any later version. The full license is in the root LICENSE file.
+This grant does not relicense third-party components or grant rights to game
+files, sound recordings, cover art, printwork thumbnails, trademarks or other
+third-party artwork. Original copyright and license notices remain applicable.
+The bundled helper executables are not covered by a blanket AGPL declaration.
+
+Rust components (compiled into the executable)
+==============================================
+The complete list of crates and versions is in Cargo.lock; each crate's
+license is declared in its Cargo.toml on https://crates.io.
+
+Slint / SixtyFPS GmbH and contributors
+  GPL-3.0-only, used here as part of an AGPL-3.0-or-later work (the Slint
+  Royalty-free Desktop license is an alternative grant).
+  Source: https://github.com/slint-ui/slint
+
+Symphonia / Symphonia contributors
+  MPL-2.0. Source: https://github.com/pdeljanov/Symphonia
+
+rodio, cpal / RustAudio contributors
+  MIT OR Apache-2.0. Source: https://github.com/RustAudio
+
+pdfium-render / Alastair Carey
+  MIT OR Apache-2.0. Source: https://github.com/ajrcarey/pdfium-render
+
+zbus / zbus contributors
+  MIT. Source: https://github.com/dbus2/zbus
+
+image, ureq, rustls, serde, regex, num-bigint, encoding_rs, flate2, tar, zip,
+sha1, sha2, rand, chrono, dirs, url, windows-rs, winreg, rfd and others
+  MIT, Apache-2.0, BSD or similar permissive licenses (see Cargo.lock).
+
+Bundled libraries, fonts and icons
+==================================
+PDFium / The PDFium Authors and third-party contributors
+  BSD-3-Clause and Apache-2.0 with third-party notices.
+  Binary build: https://github.com/bblanchon/pdfium-binaries
+  License text: tools/licenses/PDFium-LICENSE.txt (in release builds)
+
+libxkbcommon and libxcb / X.Org and contributors
+  Keyboard libraries bundled in the Linux AppImages, including the XKB
+  extension from libxcb. Local texts: appimage/libxkbcommon-LICENSE and
+  appimage/libxcb-COPYING.
+  Sources: https://github.com/xkbcommon/libxkbcommon
+           https://gitlab.freedesktop.org/xorg/lib/libxcb
+
+Rubik typeface / The Rubik Project Authors
+  SIL Open Font License 1.1. License text: tools/licenses/Rubik-OFL.txt
+  Source: https://github.com/googlefonts/rubik
+
+Material Design Icons / Google
+  Apache-2.0 (playback, navigation and file icons in ui/icons).
+  Source: https://github.com/google/material-design-icons
+
+Native helpers and launch integration:
+thtk / thtk contributors
+  BSD-style license, with zlib and libpng notices for applicable components.
+  Local texts: thtk/COPYING, thtk/COPYING.zlib, thtk/COPYING.libpng.
+  Source: https://github.com/thpatch/thtk
+  The recorded helper revision is in tools/thtk/REVISION.
+
+98fmplayer / Takamichi Horikawa and contributors
+  BSD-2-Clause. Used for the PMD format decoder and libopna sound core.
+  Local text: 98fmplayer-LICENSE.
+  Source: https://github.com/myon98/98fmplayer
+  Revision: 4fa914e4b2b994cb3ccf92d571a20a7cdf1fe36a.
+  The launcher supplies its own command-line adapters, timer integration,
+  WAV rhythm loading and output resampling. The helper build scripts download
+  the pinned upstream revision without modifying its source files.
+
+Game-driver programs such as TH01's MDRV98.COM are read from the user's own game files, not bundled.
+
+libx86emu / SciTech Software, David Mosberger-Tang, Egbert Eich, SUSE and
+Steffen Winterfeldt, and contributors
+  Permissive license, including restrictions on promotional use of names.
+  Local text: libx86emu-LICENSE.
+  Source: https://github.com/wfeldt/libx86emu
+
+umu-launcher / Open Wine Components and contributors
+  GPL-3.0-or-later. Bundled on Linux only, version 1.4.4.
+  Source: https://github.com/Open-Wine-Components/umu-launcher/tree/1.4.4
+  Full embedded license texts copied verbatim into umu/.
+  The zipapp additionally contains:
+    urllib3 2.7.0 — MIT — https://github.com/urllib3/urllib3
+    python-xlib 0.33 — LGPL-2.0-or-later — https://github.com/python-xlib/python-xlib
+    six 1.17.0 — MIT — https://github.com/benjaminp/six
+    truststore 0.10.4 — MIT — https://github.com/sethmlarson/truststore
+  PyPI source distributions: https://pypi.org/
+  Copyleft corresponding source must match these installed versions.
+
+Wine, GE-Proton, DOSBox-X and downloaded runtimes
+  These are external programs selected or downloaded for launching games.
+  Their files are not relicensed by Mukyu Launcher. Wine is primarily LGPL;
+  GE-Proton combines components with different licenses; DOSBox-X is GPL.
+  Sources: https://gitlab.winehq.org/wine/wine
+           https://github.com/GloriousEggroll/proton-ge-custom
+           https://github.com/joncampbell123/dosbox-x
+  Their own notices and source obligations apply if repackaged or distributed.
+
+Format research, metadata and icons:
+135tk / brliron, Riatre and contributors
+  Archive-format research reference. Local text: 135tk-UNLICENSE.
+  Source: https://github.com/brliron/135tk
+
+foo_thbgm / nyfair
+  Music catalog/reference data. Local text: foo_thbgm-LICENSE (upstream custom
+  wording retained verbatim; do not replace it with a different license text).
+  Source: https://github.com/nyfair/foo_thbgm
+
+Octicons / GitHub, Inc.
+  MIT. GitHub mark used for the repository button.
+  Local text: octicons-LICENSE.
+  Source: https://github.com/primer/octicons
+  The icon license does not grant trademark endorsement rights.
+
+Build and packaging infrastructure:
+AppImage / AppImage contributors
+  The type2 runtime is MIT; its embedded dependencies retain their licenses.
+  Local texts: appimage/ (type2-runtime, libfuse LGPL, squashfuse BSD, musl MIT,
+  zstd BSD, zlib and mimalloc MIT). The selected runtime binary's commit and
+  checksum are verified and recorded in third_party/manifest.json, with the libfuse
+  source and runtime build patches. appimagetool is a build-time tool.
+  Sources: https://github.com/AppImage/appimagetool
+           https://github.com/AppImage/type2-runtime
+  Matching runtime and libfuse sources are in third_party/sources/common.
+  The packaging tool is not launcher code.
+
+Inno Setup / Jordan Russell and Martijn Laan
+  Inno Setup license; the exact installed compiler License.txt is copied to
+  the Windows build as Inno-Setup-LICENSE.txt.
+  Source: https://github.com/jrsoftware/issrc
+  Review the exact version's license when distributing an installer.
+
+This inventory identifies the direct components and known research sources.
+Source archives for umu-launcher and the AppImage runtime are in third_party/.

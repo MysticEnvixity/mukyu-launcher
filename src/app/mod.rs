@@ -335,7 +335,7 @@ fn setup_settings(c: &Rc<Ctx>) {
         settings.invoke_hex_entered(hex);
     });
     s.on_open_github(|| {
-        let _ = open::that_detached("https://github.com/Lyrilika/mukyu-launcher");
+        let _ = open::that_detached("https://github.com/MysticEnvixity/mukyu-launcher");
     });
 }
 

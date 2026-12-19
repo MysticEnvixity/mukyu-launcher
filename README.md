@@ -2,10 +2,14 @@
   <img src="assets/icons/hicolor/scalable/apps/mukyulauncher.png" alt="Mukyu Launcher icon" width="128" height="128">
 </p>
 
-<h1 align="center">Mukyu Launcher</h1>
+<h1 align="center">Mukyu Launcher 2.0.2</h1>
 
 <p align="center">
-  <a href="../../releases/latest"><img alt="Latest release" src="https://badgen.net/github/release/Lyrilika/mukyu-launcher/latest?label=release&amp;labelColor=30262e&amp;color=963f89"></a>
+  <b>Community fork maintained by <a href="https://github.com/MysticEnvixity">MysticEnvixity</a></b>
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><img alt="Latest release" src="https://badgen.net/github/release/MysticEnvixity/mukyu-launcher/latest?label=release&amp;labelColor=30262e&amp;color=963f89"></a>
   <img alt="Platforms" src="https://badgen.net/badge/platform/Linux%20%7C%20Windows/594b61?labelColor=30262e">
 </p>
 
@@ -64,6 +68,7 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
 
 - Touhou Project is created by ZUN / Team Shanghai Alice. All related names and artwork belong to their respective owners.
 - Mukyu Launcher is a community-made project. It is **not affiliated with, endorsed by, or sponsored by ZUN or Team Shanghai Alice**
+- This fork is maintained by [MysticEnvixity](https://github.com/MysticEnvixity). The original project is [Lyrilika/mukyu-launcher](https://github.com/Lyrilika/mukyu-launcher).
 - Mukyu Launcher does **not** distribute games or music files. You need your own copies of the games.
 - Gensokyo Radio is an external service. Its availability and content are controlled by its operators.
 - [AI disclosure](DISCLOSURE.md)
@@ -72,7 +77,12 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
 
 ### Download (Recommended)
 
-Download the build for your system from the [latest release](../../releases/latest).
+Ready-to-run Windows builds for version 2.0.2 are in this repository:
+
+- **64-bit Windows (x64):** download the [x64 folder](x64) and run `MukyuLauncher.exe` inside it.
+- **32-bit Windows (x86):** download the [x86 folder](x86) and run `MukyuLauncher.exe` inside it.
+
+Keep all files in the folder together. Linux builds and Windows installers are on the [latest release](../../releases/latest) page.
 
 ### Build from source
 
@@ -148,8 +158,8 @@ Mukyu Launcher builds on the work of open-source projects and services, such as:
 
 ## Issues and discussions
 
-- Use [Issues](https://github.com/Lyrilika/mukyu-launcher/issues) to report bugs. Include your operating system, launcher version, and steps to reproduce the problem when you can. For a game-specific issue, include the Touhou title and runner you used.
-- Use [Discussions](https://github.com/Lyrilika/mukyu-launcher/discussions) for questions, ideas, and feedback. A discussion is a good place to start if you are planning a larger change.
+- Use [Issues](https://github.com/MysticEnvixity/mukyu-launcher/issues) to report bugs. Include your operating system, launcher version, and steps to reproduce the problem when you can. For a game-specific issue, include the Touhou title and runner you used.
+- Use [Discussions](https://github.com/MysticEnvixity/mukyu-launcher/discussions) for questions, ideas, and feedback. A discussion is a good place to start if you are planning a larger change.
 
 ## Contributions
 
