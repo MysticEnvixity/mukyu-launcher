@@ -45,26 +45,22 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
       <br><b>Game library</b>
     </td>
     <td width="50%" align="center" valign="top">
-      <a href=".github/screenshots/desktop-media.jpg"><img src=".github/screenshots/desktop-media.jpg" alt="Hyprland desktop media widget displaying the current game soundtrack and playback controls" width="100%"></a>
-      <br><b>Media control widget support</b>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="top">
       <a href=".github/screenshots/game-music.jpg"><img src=".github/screenshots/game-music.jpg" alt="Game BGM player with album art, track list and English or Japanese titles" width="100%"></a>
       <br><b>Game soundtracks</b>
     </td>
+  </tr>
+  <tr>
     <td width="50%" align="center" valign="top">
       <a href=".github/screenshots/gensokyo-radio.jpg"><img src=".github/screenshots/gensokyo-radio.jpg" alt="Gensokyo Radio player showing live song information and album art" width="100%"></a>
       <br><b>Gensokyo Radio</b>
     </td>
-  </tr>
-  <tr>
     <td width="50%" align="center" valign="top">
       <a href=".github/screenshots/printworks-library.jpg"><img src=".github/screenshots/printworks-library.jpg" alt="Print Works library with book covers, descriptions and reading controls" width="100%"></a>
       <br><b>Print Works library</b>
     </td>
-    <td width="50%" align="center" valign="top">
+  </tr>
+  <tr>
+    <td colspan="2" width="50%" align="center" valign="top">
       <a href=".github/screenshots/printworks-reader.jpg"><img src=".github/screenshots/printworks-reader.jpg" alt="Built-in fullscreen reader displaying Eastern and Little Nature Deity" width="100%"></a>
       <br><b>Built-in reader</b>
     </td>

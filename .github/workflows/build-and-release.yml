@@ -168,6 +168,9 @@ jobs:
     needs: windows-app
     runs-on: windows-latest
     steps:
+    - name: Keep LF line endings
+      shell: pwsh
+      run: git config --global core.autocrlf false
     - uses: actions/checkout@v5
     - uses: actions/download-artifact@v7
       with:
