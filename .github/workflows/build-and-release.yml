@@ -189,6 +189,9 @@ jobs:
         $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
         Set-Content -Path dist\VERSION -Value $v -NoNewline -Encoding ascii
         foreach ($arch in @("x64", "arm64", "x86")) {
+          $readme = if ($arch -eq "arm64") { "packaging\windows\README-arm64.txt" } else { "$arch\README.txt" }
+          Copy-Item $readme "build\stage-$arch\README.txt"
+          Copy-Item "DISCLOSURE.md" "build\stage-$arch\DISCLOSURE.md"
           Copy-Item "${env:ProgramFiles(x86)}\Inno Setup 6\License.txt" "build\stage-$arch\tools\licenses\Inno-Setup-LICENSE.txt"
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" "/DArch=$arch" "/DStage=..\..\build\stage-$arch" packaging\windows\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed for $arch" }
