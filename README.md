@@ -93,14 +93,15 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
 
 ### Download (Recommended)
 
-Ready-to-run Windows builds for version 2.0.2 are on the [latest release](../../releases/latest) as Setup installers and zip files. The unzipped builds are also in the [x64 folder](x64) and [x86 folder](x86) of this repository.
+Ready-to-run Windows builds for version 2.0.2 are on the [latest release](../../releases/latest) as Setup installers. The unzipped x64 and x86 builds are also in the [x64 folder](x64) and [x86 folder](x86) of this repository.
 
-- **64-bit Windows (x64):** run `Mukyu_Launcher_Setup.exe` from the latest release to install the app, or download `Mukyu_Launcher_2.0.2_x64.zip` (also in the x64 folder), extract it, and run `MukyuLauncher.exe` inside it.
-- **32-bit Windows (x86):** run `Mukyu_Launcher_Setup_x86.exe` from the latest release to install the app, or download `Mukyu_Launcher_2.0.2_x86.zip` (also in the x86 folder), extract it, and run `MukyuLauncher.exe` inside it.
+- **64-bit Windows (x64):** run `Mukyu_Launcher_Setup.exe` from the latest release.
+- **64-bit Windows on ARM (arm64):** run `Mukyu_Launcher_Setup_arm64.exe` from the latest release.
+- **32-bit Windows (x86):** run `Mukyu_Launcher_Setup_x86.exe` from the latest release.
 
-The Setup files install the app with Start menu and desktop shortcut options and an uninstaller. With a zip, keep all files in the folder together. Do not move `MukyuLauncher.exe` away from the `assets` and `tools` folders.
+The Setup files install the app with Start menu and desktop shortcut options and an uninstaller. If you use a folder copy instead, keep all files in the folder together. Do not move `MukyuLauncher.exe` away from the `assets` and `tools` folders.
 
-**Testing:** This fork was tested on Windows 11 (64-bit). The Windows x86 build was smoke-tested. Linux builds were **not tested** for this fork; Linux is build-from-source only (see below).
+**Testing:** This fork was tested on Windows 11 (64-bit). The Windows x86 build was smoke-tested. The Windows arm64 installer is built by GitHub Actions and was not tested. Linux builds were **not tested** for this fork; Linux is build-from-source only (see below).
 
 ### Build from source
 
