@@ -41,7 +41,7 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <a href=".github/screenshots/game-library.jpg"><img src=".github/screenshots/game-library.jpg" alt="Game library showing Touhou games with clear counts, Random game and Search" width="100%"></a>
+      <a href=".github/screenshots/game-library.jpg"><img src=".github/screenshots/game-library.jpg" alt="Game library showing Touhou games, Random game, Add game and Search" width="100%"></a>
       <br><b>Game library</b>
     </td>
     <td width="50%" align="center" valign="top">
