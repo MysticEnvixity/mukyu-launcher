@@ -21,3 +21,5 @@ This fork was also made with AI tools. Freebuff (an AI coding agent) wrote the f
 - the Windows x64 and x86 builds in the `x64/` and `x86/` folders and on the Releases page
 
 The fork files were committed and pushed to GitHub by the AI. The repository owner reviewed the work and chose what to build.
+
+The fork was built and tested on Windows only. Linux builds were not tested for this fork; Linux is supported from source only.

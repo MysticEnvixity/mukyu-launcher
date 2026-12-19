@@ -100,7 +100,11 @@ Ready-to-run Windows builds for version 2.0.2 are on the [latest release](../../
 
 Keep all files in the folder together. Do not move `MukyuLauncher.exe` away from the `assets` and `tools` folders.
 
+**Testing:** This fork was tested on Windows 11 (64-bit). The Windows x86 build was smoke-tested. Linux builds were **not tested** for this fork; Linux is build-from-source only (see below).
+
 ### Build from source
+
+> **Note:** Linux builds of this fork were not tested. The Linux steps below come from the original project.
 
 **Linux** needs Rust 1.92+, CMake, a C compiler, and the development packages below. SDL uses the udev and libusb headers for controller discovery.
 
