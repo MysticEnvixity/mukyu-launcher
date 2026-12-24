@@ -153,10 +153,9 @@ jobs:
       run: ./packaging/windows/stage.ps1 -Tools win-tools
     - name: Smoke test
       shell: pwsh
-      run: |
-        $env:MUKYU_ROOT = "$PWD\build\stage"
-        & "$PWD\build\stage\MukyuLauncher.exe" --bgm-report | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
+      env:
+        ARCH: ${{ matrix.arch }}
+      run: ./scripts/smoke_windows.ps1 -AppDir "$PWD\build\stage" -Arch $env:ARCH
     - uses: actions/upload-artifact@v6
       with:
         name: win-stage-${{ matrix.arch }}
@@ -274,3 +273,16 @@ jobs:
           | grep -oE 'https://camo\.githubusercontent\.com/[0-9a-f]+/[0-9a-f]+' \
           | sort -u \
           | while read -r url; do curl -s -o /dev/null -X PURGE "$url" || true; done
+
+  verify-release:
+    name: Verify published Windows installers
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'publish'
+    needs: publish
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v5
+    - name: Verify release assets
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: ./scripts/verify_release.ps1 -Tag "${{ inputs.tag }}" -Repo "${{ github.repository }}"

@@ -33,6 +33,8 @@ export global SettingsApi {
     in-out property <string> update-check-text;
     callback check-updates();
     in-out property <string> thprac-path: "";
+    in-out property <bool> auto-inject-thprac: true;
+    callback set-auto-inject-thprac(bool);
     in-out property <bool> close-after-thprac: false;
     callback set-close-after-thprac(bool);
     callback choose-thprac();
@@ -1060,6 +1062,14 @@ export component SettingsDialog inherits Rectangle {
                             bg-hover: Theme.alpha(Theme.fg, 0.14);
                             clicked => { SettingsApi.clear-thprac(); }
                         }
+                        Switch {
+                            accessible-role: switch;
+                            accessible-label: "Auto-inject thprac on launch";
+                            accessible-checked: SettingsApi.auto-inject-thprac;
+                            accessible-action-default => { SettingsApi.set-auto-inject-thprac(!SettingsApi.auto-inject-thprac); }
+                            checked <=> SettingsApi.auto-inject-thprac;
+                            toggled(on) => { SettingsApi.set-auto-inject-thprac(on); }
+                        }
                     }
                     Sep { }
                     Row {
@@ -1076,6 +1086,14 @@ export component SettingsDialog inherits Rectangle {
                     }
                 }
             }
+            }
+            if general-scroll.max-offset > 0px : Rectangle {
+                x: general-page.width - 10px;
+                y: 14px + max(0px, (general-scroll.height - 28px - self.height) * (general-scroll.offset / max(1px, general-scroll.max-offset)));
+                width: 4px;
+                height: max(30px, (general-scroll.height - 28px) * (general-scroll.height / max(1px, general-col.preferred-height)));
+                border-radius: 2px;
+                background: Theme.alpha(Theme.fg, 0.28);
             }
         }
         theme-page := Rectangle {

@@ -877,3 +877,103 @@ pub fn pick_egl_vendor() {
     std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", files.join(":"));
     std::env::set_var(EGL_PICK_MARK, mark);
 }
+
+/// Bring the launcher window to the front.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn raise_window(window: &slint::Window) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
+        };
+        if let Ok(h) = window.window_handle().window_handle() {
+            if let RawWindowHandle::Win32(w) = h.as_raw() {
+                let hwnd = HWND(w.hwnd.get() as *mut _);
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                    let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+    }
+}
+
+/// Show a native Windows task dialog on the calling thread. Native dialogs
+/// stay visible over fullscreen games. Returns the selected button id.
+#[cfg(windows)]
+pub fn task_dialog(
+    title: &str,
+    heading: &str,
+    message: &str,
+    buttons: &[(&str, i32)],
+    default_button: i32,
+) -> Option<i32> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Controls::{
+        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDN_DIALOG_CONSTRUCTED,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    };
+
+    unsafe extern "system" fn topmost_callback(
+        hwnd: HWND,
+        msg: TASKDIALOG_NOTIFICATIONS,
+        _wparam: WPARAM,
+        _lparam: LPARAM,
+        _data: isize,
+    ) -> windows::core::HRESULT {
+        if msg == TDN_DIALOG_CONSTRUCTED {
+            unsafe {
+                let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+        windows::Win32::Foundation::S_OK
+    }
+
+    let title_w = HSTRING::from(title);
+    let heading_w = HSTRING::from(heading);
+    let message_w = HSTRING::from(message);
+    let labels: Vec<HSTRING> = buttons.iter().map(|(label, _)| HSTRING::from(*label)).collect();
+    let entries: Vec<TASKDIALOG_BUTTON> = buttons
+        .iter()
+        .zip(labels.iter())
+        .map(|((_, id), label)| TASKDIALOG_BUTTON { nButtonID: *id, pszButtonText: PCWSTR(label.as_ptr()) })
+        .collect();
+    let config = TASKDIALOGCONFIG {
+        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
+        pszWindowTitle: PCWSTR(title_w.as_ptr()),
+        pszMainInstruction: PCWSTR(heading_w.as_ptr()),
+        pszContent: PCWSTR(message_w.as_ptr()),
+        cButtons: entries.len() as u32,
+        pButtons: entries.as_ptr(),
+        nDefaultButton: default_button,
+        pfCallback: Some(topmost_callback),
+        ..Default::default()
+    };
+    let mut selected = 0i32;
+    let result = unsafe { TaskDialogIndirect(&config, Some(&mut selected), None, None) };
+    if result.is_ok() { Some(selected) } else { None }
+}
+
+#[cfg(not(windows))]
+pub fn task_dialog(
+    _title: &str,
+    _heading: &str,
+    _message: &str,
+    _buttons: &[(&str, i32)],
+    _default_button: i32,
+) -> Option<i32> {
+    None
+}

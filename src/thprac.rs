@@ -521,6 +521,25 @@ pub fn watch_attach_async(
     });
 }
 
+/// Attach a newly chosen thprac executable to a game that is already running.
+/// Used by the recovery action in the thprac error dialog.
+pub fn retry_inject_async(
+    exe: PathBuf,
+    game_exe: PathBuf,
+    game_key: String,
+    game_title: String,
+    done: impl FnOnce(Result<String, String>) + Send + 'static,
+) {
+    let _ = std::thread::Builder::new().name("thprac-retry".into()).spawn(move || {
+        let expected = expected_game_exe(&game_exe, &game_key);
+        let Some(pid) = pids_with_image(&expected).into_iter().next() else {
+            done(Err(format!("{game_title} is not running.")));
+            return;
+        };
+        attach_to_pid_async(exe, pid, Duration::ZERO, game_title, done);
+    });
+}
+
 pub fn inject_async(
     exe: PathBuf,
     launched_pid: u32,
@@ -543,16 +562,29 @@ pub fn inject_async(
                 }
             }
         };
-        std::thread::sleep(ATTACH_DELAY);
-        if !process_alive(pid) {
-            done(Ok(format!("{game_title} closed before thprac could attach")));
-            return;
-        }
-        if attached(pid) {
-            done(Ok(format!("thprac is already attached to {game_title} (PID {pid})")));
-            return;
-        }
-        let exe_name = exe.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        attach_to_pid_async(exe, pid, ATTACH_DELAY, game_title, done);
+    });
+}
+
+fn attach_to_pid_async(
+    exe: PathBuf,
+    pid: u32,
+    delay: Duration,
+    game_title: String,
+    done: impl FnOnce(Result<String, String>) + Send + 'static,
+) {
+    if !delay.is_zero() {
+        std::thread::sleep(delay);
+    }
+    if !process_alive(pid) {
+        done(Ok(format!("{game_title} closed before thprac could attach")));
+        return;
+    }
+    if attached(pid) {
+        done(Ok(format!("thprac is already attached to {game_title} (PID {pid})")));
+        return;
+    }
+    let exe_name = exe.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
         let before_tp = pids_named(&exe_name);
         let mut cmd = Command::new(&exe);
         cmd.arg("--attach").arg(pid.to_string());
@@ -619,8 +651,7 @@ pub fn inject_async(
             let list = helpers.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
             msg.push_str(&format!(" A thprac process (PID {list}) is still open. Close it by hand."));
         }
-        done(Err(msg));
-    });
+    done(Err(msg));
 }
 
 #[cfg(test)]

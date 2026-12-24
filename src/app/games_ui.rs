@@ -1353,6 +1353,92 @@ fn running_alive(c: &Rc<Ctx>) -> bool {
     c.games.borrow_mut().running.as_mut().map_or(false, |r| r.proc.alive())
 }
 
+#[derive(Clone)]
+struct ThpracGame {
+    exe: PathBuf,
+    key: String,
+    title: String,
+}
+
+/// Fallback error dialog used when native task dialogs are not available.
+#[cfg_attr(windows, allow(dead_code))]
+fn thprac_failure_ui(c: &Rc<Ctx>, message: &str, info: ThpracGame) {
+    super::focus_window(c);
+    c.dialog(
+        "thprac auto-inject failed",
+        message,
+        &[("Choose thprac…", ACCENT), ("OK", NEUTRAL)],
+        1,
+        Some(Box::new(move |choice| {
+            if choice == 0 {
+                choose_thprac_for_retry(&ctx(), info);
+            }
+        })),
+    );
+}
+
+/// Show a thprac error on a worker thread. On Windows this uses a native task
+/// dialog, so the error and the retry action stay visible over fullscreen games.
+fn report_thprac_failure(message: String, info: ThpracGame) {
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        {
+            let choice = crate::platform::task_dialog(
+                "Mukyu Launcher",
+                "thprac auto-inject failed",
+                &message,
+                &[("Choose thprac…", 100), ("OK", 1)],
+                1,
+            );
+            if choice == Some(100) {
+                post(move |c| choose_thprac_for_retry(&c, info));
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            post(move |c| thprac_failure_ui(&c, &message, info));
+        }
+    });
+}
+
+fn choose_thprac_for_retry(c: &Rc<Ctx>, info: ThpracGame) {
+    let close_after = c.theme.borrow().close_after_thprac;
+    super::choose_thprac_async(move |_, thprac| {
+        let retry_info = info.clone();
+        crate::thprac::retry_inject_async(
+            thprac,
+            info.exe,
+            info.key,
+            info.title,
+            move |result| match result {
+                Ok(message) if crate::thprac::inject_succeeded(&message) => {
+                    if close_after {
+                        post(|c| super::quit(c));
+                    } else {
+                        show_thprac_attached(message);
+                    }
+                }
+                Err(message) => report_thprac_failure(message, retry_info),
+                Ok(message) => report_thprac_failure(message, retry_info),
+            },
+        );
+    });
+}
+
+fn show_thprac_attached(message: String) {
+    #[cfg(windows)]
+    {
+        let _ = crate::platform::task_dialog("Mukyu Launcher", "thprac attached", &message, &[("OK", 1)], 1);
+    }
+    #[cfg(not(windows))]
+    {
+        post(move |c| {
+            super::focus_window(&c);
+            c.message("thprac attached", &message);
+        });
+    }
+}
+
 fn launch(c: &Rc<Ctx>, i: usize) {
     let Some(info) = card_info(c, i) else { return };
     let entry = c.games.borrow().config.get(&info.key).cloned().unwrap_or_default();
@@ -1513,45 +1599,48 @@ fn launch(c: &Rc<Ctx>, i: usize) {
     }
     // Auto-inject thprac into the game process we just started.
     let close_after = c.theme.borrow().close_after_thprac;
-    if steam_app.is_none() {
+    let auto_inject = c.theme.borrow().auto_inject_thprac;
+    let thprac_game = ThpracGame {
+        exe: PathBuf::from(&exe),
+        key: info.key.to_string(),
+        title: info.title.to_string(),
+    };
+    if close_after {
+        // Watch every launch path for a manual thprac attach, including Steam
+        // games, auto-inject failures, and auto-inject turned off.
+        crate::thprac::watch_attach_async(
+            child.id(),
+            thprac_game.exe.clone(),
+            thprac_game.key.clone(),
+            || post(|c| super::quit(c)),
+        );
+    }
+    if steam_app.is_none() && auto_inject {
         match crate::thprac::configured() {
             Some(thprac) => {
                 let pid = child.id();
+                let info_cb = thprac_game.clone();
                 crate::thprac::inject_async(
                     thprac,
                     pid,
-                    PathBuf::from(&exe),
-                    info.key.to_string(),
-                    info.title.to_string(),
+                    thprac_game.exe.clone(),
+                    thprac_game.key.clone(),
+                    thprac_game.title.clone(),
                     move |result| match result {
                         Ok(message) => {
                             if close_after && crate::thprac::inject_succeeded(&message) {
                                 post(|c| super::quit(c));
                             }
                         }
-                        Err(e) => post(move |c| c.message("thprac auto-inject failed", &e)),
+                        Err(e) => report_thprac_failure(e, info_cb),
                     },
                 );
             }
             None => {
-                // Auto-inject is off (no thprac chosen). Still close the
-                // launcher when thprac is attached to the game by hand.
-                if close_after {
-                    crate::thprac::watch_attach_async(
-                        child.id(),
-                        PathBuf::from(&exe),
-                        info.key.to_string(),
-                        || post(|c| super::quit(c)),
-                    );
-                }
                 let saved = crate::thprac::saved_path();
                 if !saved.trim().is_empty() {
-                    post(move |c| {
-                        c.message(
-                            "thprac auto-inject failed",
-                            &format!("No thprac executable was found at \"{saved}\". Choose the thprac executable again in Settings."),
-                        );
-                    });
+                    let message = format!("No thprac executable was found at \"{saved}\". Choose the thprac executable again in Settings.");
+                    report_thprac_failure(message, thprac_game.clone());
                 }
             }
         }

@@ -10,7 +10,9 @@ pub mod update_ui;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -65,6 +67,43 @@ pub fn post(f: impl FnOnce(&Rc<Ctx>) + Send + 'static) {
 
 pub fn after(ms: u64, f: impl FnOnce() + 'static) {
     slint::Timer::single_shot(std::time::Duration::from_millis(ms), f);
+}
+
+/// Bring the launcher window back in front of other windows.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn focus_window(c: &Rc<Ctx>) {
+    let _ = c.app.show();
+    c.app.window().set_minimized(false);
+    crate::platform::raise_window(&c.app.window());
+}
+
+/// Show the thprac file chooser and save the picked executable. `done` runs on
+/// the UI thread after the new path is saved.
+pub fn choose_thprac_async(done: impl FnOnce(&Rc<Ctx>, PathBuf) + Send + 'static) {
+    let start = crate::thprac::configured()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .or_else(dirs::document_dir);
+    std::thread::spawn(move || {
+        let picked = crate::filepicker::pick_blocking(
+            "Select the thprac executable",
+            &["*.exe"],
+            "Executable files",
+            start.as_deref(),
+        );
+        post(move |c| match picked {
+            crate::filepicker::Picked::File(path) => match crate::thprac::set_path(&path.display().to_string()) {
+                Ok(exe) => {
+                    c.app.global::<SettingsApi>().set_thprac_path(exe.display().to_string().into());
+                    done(c, exe);
+                }
+                Err(e) => c.message("thprac path not set", &e),
+            },
+            crate::filepicker::Picked::Cancelled => {}
+            crate::filepicker::Picked::Unavailable => {
+                c.message("No file chooser available", "The file dialog could not be opened. Put the path of thprac.exe in %APPDATA%\\mukyulauncher\\thprac.json instead.");
+            }
+        });
+    });
 }
 
 pub fn color(rgb: Rgb) -> slint::Color {
@@ -249,32 +288,20 @@ fn setup_settings(c: &Rc<Ctx>) {
         .unwrap_or_else(crate::thprac::saved_path);
     s.set_thprac_path(thprac_shown.into());
     s.on_choose_thprac(|| {
-        let start = crate::thprac::configured()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-            .or_else(dirs::document_dir);
-        std::thread::spawn(move || {
-            let picked = crate::filepicker::pick_blocking(
-                "Select the thprac executable",
-                &["*.exe"],
-                "Executable files",
-                start.as_deref(),
-            );
-            post(move |c| match picked {
-                crate::filepicker::Picked::File(path) => match crate::thprac::set_path(&path.display().to_string()) {
-                    Ok(exe) => c.app.global::<SettingsApi>().set_thprac_path(exe.display().to_string().into()),
-                    Err(e) => c.message("thprac path not set", &e),
-                },
-                crate::filepicker::Picked::Cancelled => {}
-                crate::filepicker::Picked::Unavailable => {
-                    c.message("No file chooser available", "The file dialog could not be opened. Put the path of thprac.exe in %APPDATA%\\mukyulauncher\\thprac.json instead.");
-                }
-            });
-        });
+        choose_thprac_async(|_, _| {});
     });
     s.on_clear_thprac(|| {
         let c = ctx();
         crate::thprac::clear_path();
         c.app.global::<SettingsApi>().set_thprac_path("".into());
+    });
+    s.set_auto_inject_thprac(c.theme.borrow().auto_inject_thprac);
+    s.on_set_auto_inject_thprac(|on| {
+        let c = ctx();
+        c.app.global::<SettingsApi>().set_auto_inject_thprac(on);
+        let mut settings = c.theme.borrow_mut();
+        settings.auto_inject_thprac = on;
+        settings.save();
     });
     s.set_close_after_thprac(c.theme.borrow().close_after_thprac);
     s.on_set_close_after_thprac(|close| {
@@ -646,7 +673,12 @@ pub fn run(software_renderer: bool, mut opengl_error: Option<String>) -> anyhow:
     Ok(())
 }
 
+static QUIT_ONCE: AtomicBool = AtomicBool::new(false);
+
 pub fn quit(c: &Rc<Ctx>) {
+    if QUIT_ONCE.swap(true, Ordering::SeqCst) {
+        return;
+    }
     games_ui::close_settings(c);
     music_ui::shutdown(c);
     for r in c.readers.borrow_mut().drain(..) {
