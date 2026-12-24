@@ -1,4 +1,4 @@
-Mukyu Launcher 2.0.3 - 64-bit Windows (x64)
+Mukyu Launcher 2.0.4 - 64-bit Windows (x64)
 ==========================================
 
 THIS PROJECT WAS MADE WITH AI.

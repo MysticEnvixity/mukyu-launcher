@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$RunId,
-    [string]$Tag = "v2.0.3",
+    [string]$Tag = "v2.0.4",
     [string]$Repo = "MysticEnvixity/mukyu-launcher",
     [string]$Token = "",
     [string]$ReleaseBodyFile = "",
@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-if (-not $Tag.StartsWith("v")) { throw "Tag must start with v, for example v2.0.3" }
+if (-not $Tag.StartsWith("v")) { throw "Tag must start with v, for example v2.0.4" }
 $version = $Tag.Substring(1)
 if (-not $Token) { $Token = $env:GH_TOKEN }
 if (-not $Token) { $Token = $env:GITHUB_TOKEN }

@@ -152,6 +152,7 @@ component Row inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: self.preferred-width;
         height: self.preferred-height;
+        spacing: 8px;
         @children
     }
 }
@@ -1049,26 +1050,31 @@ export component SettingsDialog inherits Rectangle {
                         Btn {
                             text: "Choose thprac…";
                             h: 32px;
-                            pad: 12px;
+                            pad: 8px;
                             font-size: Theme.px(11px);
                             clicked => { SettingsApi.choose-thprac(); }
                         }
                         if SettingsApi.thprac-path != "" : Btn {
                             text: "Clear";
                             h: 32px;
-                            pad: 12px;
+                            pad: 8px;
                             font-size: Theme.px(11px);
                             bg: Theme.alpha(Theme.fg, 0.07);
                             bg-hover: Theme.alpha(Theme.fg, 0.14);
                             clicked => { SettingsApi.clear-thprac(); }
                         }
-                        Switch {
-                            accessible-role: switch;
-                            accessible-label: "Auto-inject thprac on launch";
-                            accessible-checked: SettingsApi.auto-inject-thprac;
-                            accessible-action-default => { SettingsApi.set-auto-inject-thprac(!SettingsApi.auto-inject-thprac); }
-                            checked <=> SettingsApi.auto-inject-thprac;
-                            toggled(on) => { SettingsApi.set-auto-inject-thprac(on); }
+                        Rectangle {
+                            width: 42px;
+                            height: 32px;
+                            Switch {
+                                y: (parent.height - self.height) / 2;
+                                accessible-role: switch;
+                                accessible-label: "Auto-inject thprac on launch";
+                                accessible-checked: SettingsApi.auto-inject-thprac;
+                                accessible-action-default => { SettingsApi.set-auto-inject-thprac(!SettingsApi.auto-inject-thprac); }
+                                checked <=> SettingsApi.auto-inject-thprac;
+                                toggled(on) => { SettingsApi.set-auto-inject-thprac(on); }
+                            }
                         }
                     }
                     Sep { }

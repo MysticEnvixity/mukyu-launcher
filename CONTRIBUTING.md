@@ -7,14 +7,14 @@ send changes.
 ## About this fork
 
 This repository ([MysticEnvixity/mukyu-launcher](https://github.com/MysticEnvixity/mukyu-launcher))
-is **Mukyu Launcher 2.0.3**, a fork of [Mukyu Launcher](https://github.com/Lyrilika/mukyu-launcher)
+is **Mukyu Launcher 2.0.4**, a fork of [Mukyu Launcher](https://github.com/Lyrilika/mukyu-launcher)
 by Lyrilika, maintained by MysticEnvixity, licensed under the **GNU Affero General Public License, version 3 or
 any later version (AGPL-3.0-or-later)**. The original launcher - game library,
 music player and BGM playback, Print Works reader, theming, controller support,
 updates, packaging and upstream tooling - is the work of the upstream project and
 its contributors. This fork only adds to it.
 
-**This fork and its 2.0.3 changes were made with AI tools (Freebuff).** See
+**This fork and its 2.0.4 changes were made with AI tools (Freebuff).** See
 [DISCLOSURE.md](DISCLOSURE.md) for details.
 
 This fork is not affiliated with or endorsed by the upstream project or its
@@ -25,7 +25,7 @@ as well, and do not assume upstream maintainers support the additions made here.
 ## Download folders
 
 The `x64/` and `x86/` folders at the root of this repository hold ready-to-run
-Windows builds of version 2.0.3 for 64-bit and 32-bit Windows. They are made
+Windows builds of version 2.0.4 for 64-bit and 32-bit Windows. They are made
 from this source with the Windows build steps in the README and
 `packaging/windows/stage.ps1`. Do not edit them by hand; `scripts/release_refresh.ps1`
 replaces them from a successful Windows build run and then verifies the release.
@@ -301,7 +301,7 @@ clear tracker:
   what the fork adds, document the low-memory build workaround, and keep the
   upstream PR template and AI-disclosure guidance.
 - The README, update links, packaging defaults and file version were updated for
-  the MysticEnvixity fork and version 2.0.3.
+  the MysticEnvixity fork and version 2.0.4.
 - `.github/screenshots/settings-general.jpg` shows the General settings page,
   including the thprac switches and the scrollbar.
 
@@ -336,9 +336,9 @@ scripts).
 - Debug build: `cargo build`
 - Tests: `cargo test`
 - Stage build smoke check: `powershell -File scripts/smoke_windows.ps1 -AppDir build\stage -Arch x64`
-- Release check: `powershell -File scripts/verify_release.ps1 -Tag v2.0.3 -Repo MysticEnvixity/mukyu-launcher`
+- Release check: `powershell -File scripts/verify_release.ps1 -Tag v2.0.4 -Repo MysticEnvixity/mukyu-launcher`
 - Refresh a release from a build run: set `GH_TOKEN`, then run
-  `powershell -File scripts/release_refresh.ps1 -RunId <run id> -Tag v2.0.3 -Repo MysticEnvixity/mukyu-launcher`
+  `powershell -File scripts/release_refresh.ps1 -RunId <run id> -Tag v2.0.4 -Repo MysticEnvixity/mukyu-launcher`
   (add `-ReleaseBodyFile <file>` to replace the release notes). It downloads the
   build artifacts, replaces `x64/` and `x86/` (keeping `README.txt` and
   `DISCLOSURE.md`), commits and pushes, moves the tag, replaces the three Setup
