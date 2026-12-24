@@ -1,4 +1,4 @@
-Mukyu Launcher 2.0.2 - 32-bit Windows (x86)
+Mukyu Launcher 2.0.3 - 32-bit Windows (x86)
 ==========================================
 
 THIS PROJECT WAS MADE WITH AI.

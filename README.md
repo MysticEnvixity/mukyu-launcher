@@ -2,7 +2,7 @@
   <img src="assets/icons/hicolor/scalable/apps/mukyulauncher.png" alt="Mukyu Launcher icon" width="128" height="128">
 </p>
 
-<h1 align="center">Mukyu Launcher 2.0.2</h1>
+<h1 align="center">Mukyu Launcher 2.0.3</h1>
 
 <p align="center">
   <b>Community fork maintained by <a href="https://github.com/MysticEnvixity">MysticEnvixity</a></b>
@@ -89,7 +89,7 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
 
 ### Download (Recommended)
 
-Ready-to-run Windows builds for version 2.0.2 are on the [latest release](../../releases/latest) as Setup installers. The ready-to-run x64 and x86 builds are also in the [x64 folder](x64) and [x86 folder](x86) of this repository.
+Ready-to-run Windows builds for version 2.0.3 are on the [latest release](../../releases/latest) as Setup installers. The ready-to-run x64 and x86 builds are also in the [x64 folder](x64) and [x86 folder](x86) of this repository.
 
 - **64-bit Windows (x64):** run `Mukyu_Launcher_Setup.exe` from the latest release.
 - **64-bit Windows on ARM (arm64):** run `Mukyu_Launcher_Setup_arm64.exe` from the latest release.
