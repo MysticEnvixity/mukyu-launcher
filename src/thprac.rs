@@ -35,6 +35,8 @@ const GAME_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long thprac may run before the launcher closes it.
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(5);
 const ATTACH_POLL: Duration = Duration::from_millis(250);
+/// Poll interval while watching a game for a manual thprac attach.
+const WATCH_POLL: Duration = Duration::from_millis(500);
 /// After thprac exits, wait up to this long for the signature.
 const ATTACH_POLL_TRIES: u32 = 40;
 const FOLDER_CANDIDATES: &[&str] = &["thprac.exe", "thprac64.exe", "thprac32.exe", "thprac-C7.exe"];
@@ -492,6 +494,31 @@ fn attached(pid: u32) -> bool {
 /// True when an `inject_async` success message means thprac is attached.
 pub fn inject_succeeded(message: &str) -> bool {
     message.starts_with("thprac attached to ") || message.starts_with("thprac is already attached to ")
+}
+
+/// Watch a launched game for thprac attaching, even when the launcher did not
+/// run thprac itself (auto-inject is off). `done` runs once, and only after
+/// thprac's signature appears in the game process.
+pub fn watch_attach_async(
+    launched_pid: u32,
+    game_exe: PathBuf,
+    game_key: String,
+    done: impl FnOnce() + Send + 'static,
+) {
+    let _ = std::thread::Builder::new().name("thprac-watch".into()).spawn(move || {
+        let expected = expected_game_exe(&game_exe, &game_key);
+        let before = pids_with_image(&expected);
+        let Some(pid) = find_game_pid(launched_pid, &expected, &before, GAME_WAIT_TIMEOUT) else {
+            return;
+        };
+        while process_alive(pid) {
+            if attached(pid) {
+                done();
+                return;
+            }
+            std::thread::sleep(WATCH_POLL);
+        }
+    });
 }
 
 pub fn inject_async(

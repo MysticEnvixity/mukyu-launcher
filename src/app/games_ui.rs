@@ -1512,11 +1512,11 @@ fn launch(c: &Rc<Ctx>, i: usize) {
         });
     }
     // Auto-inject thprac into the game process we just started.
+    let close_after = c.theme.borrow().close_after_thprac;
     if steam_app.is_none() {
         match crate::thprac::configured() {
             Some(thprac) => {
                 let pid = child.id();
-                let close_after = c.theme.borrow().close_after_thprac;
                 crate::thprac::inject_async(
                     thprac,
                     pid,
@@ -1534,6 +1534,16 @@ fn launch(c: &Rc<Ctx>, i: usize) {
                 );
             }
             None => {
+                // Auto-inject is off (no thprac chosen). Still close the
+                // launcher when thprac is attached to the game by hand.
+                if close_after {
+                    crate::thprac::watch_attach_async(
+                        child.id(),
+                        PathBuf::from(&exe),
+                        info.key.to_string(),
+                        || post(|c| super::quit(c)),
+                    );
+                }
                 let saved = crate::thprac::saved_path();
                 if !saved.trim().is_empty() {
                     post(move |c| {
