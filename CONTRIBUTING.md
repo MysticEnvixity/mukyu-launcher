@@ -216,10 +216,11 @@ another term.
   does not look at thprac's log files. A game that already has the signature is
   treated as attached.
 - **Errors:** if the saved path is not found, if thprac cannot be started, or
-  if the signature does not appear in the game process, a dialog says so. On
-  Windows this is a native task dialog that stays on top of fullscreen games
-  and has **Choose thprac…** and **OK** buttons. **Choose thprac…** saves the new
-  executable and runs `retry_inject_async` against the running game. If the
+  if the signature does not appear in the game process, a dialog says so. On Windows this is a native task dialog that stays on top of fullscreen games
+  without taking focus. The game stays fullscreen and the first click on
+  **Choose thprac…** or **OK** hits the button. **Choose thprac…** opens the file
+  picker (which takes focus from the game), saves the new executable and runs
+  `retry_inject_async` against the running game. If the
   retry attaches and close-after is on, the launcher quits; otherwise a
   **thprac attached** dialog confirms it. On other platforms the Slint dialog
   has the same buttons. The signature check keeps polling for up to 10 seconds
