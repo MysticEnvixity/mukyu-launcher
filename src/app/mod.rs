@@ -276,6 +276,14 @@ fn setup_settings(c: &Rc<Ctx>) {
         crate::thprac::clear_path();
         c.app.global::<SettingsApi>().set_thprac_path("".into());
     });
+    s.set_close_after_thprac(c.theme.borrow().close_after_thprac);
+    s.on_set_close_after_thprac(|close| {
+        let c = ctx();
+        c.app.global::<SettingsApi>().set_close_after_thprac(close);
+        let mut settings = c.theme.borrow_mut();
+        settings.close_after_thprac = close;
+        settings.save();
+    });
     s.set_opengl(c.theme.borrow().renderer == Renderer::Opengl);
     s.set_opengl_active(!c.app.global::<Theme>().get_software_rendering());
     s.on_set_renderer(|opengl| choose_renderer(&ctx(), opengl));

@@ -1516,16 +1516,20 @@ fn launch(c: &Rc<Ctx>, i: usize) {
         match crate::thprac::configured() {
             Some(thprac) => {
                 let pid = child.id();
+                let close_after = c.theme.borrow().close_after_thprac;
                 crate::thprac::inject_async(
                     thprac,
                     pid,
                     PathBuf::from(&exe),
                     info.key.to_string(),
                     info.title.to_string(),
-                    |result| {
-                        if let Err(e) = result {
-                            post(move |c| c.message("thprac auto-inject failed", &e));
+                    move |result| match result {
+                        Ok(message) => {
+                            if close_after && crate::thprac::inject_succeeded(&message) {
+                                post(|c| super::quit(c));
+                            }
                         }
+                        Err(e) => post(move |c| c.message("thprac auto-inject failed", &e)),
                     },
                 );
             }

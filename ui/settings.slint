@@ -33,6 +33,8 @@ export global SettingsApi {
     in-out property <string> update-check-text;
     callback check-updates();
     in-out property <string> thprac-path: "";
+    in-out property <bool> close-after-thprac: false;
+    callback set-close-after-thprac(bool);
     callback choose-thprac();
     callback clear-thprac();
 
@@ -935,7 +937,14 @@ export component SettingsDialog inherits Rectangle {
             opacity: SettingsApi.page == 2 ? 1 : 0;
             visible: self.opacity > 0.01;
             animate opacity { duration: 160ms; }
-            VerticalLayout {
+            general-scroll := ScrollBox {
+                width: parent.width;
+                height: parent.height;
+                interactive: SettingsApi.page == 2;
+                content-height: general-col.preferred-height;
+                general-col := VerticalLayout {
+                width: general-scroll.width;
+                height: self.preferred-height;
                 padding: 22px;
                 padding-top: 14px;
                 spacing: 12px;
@@ -1052,7 +1061,21 @@ export component SettingsDialog inherits Rectangle {
                             clicked => { SettingsApi.clear-thprac(); }
                         }
                     }
+                    Sep { }
+                    Row {
+                        title: "Close launcher after thprac injects";
+                        desc: "Quit Mukyu Launcher once thprac attaches to the launched game";
+                        Switch {
+                            accessible-role: switch;
+                            accessible-label: "Close launcher after thprac injects";
+                            accessible-checked: SettingsApi.close-after-thprac;
+                            accessible-action-default => { SettingsApi.set-close-after-thprac(!SettingsApi.close-after-thprac); }
+                            checked <=> SettingsApi.close-after-thprac;
+                            toggled(on) => { SettingsApi.set-close-after-thprac(on); }
+                        }
+                    }
                 }
+            }
             }
         }
         theme-page := Rectangle {

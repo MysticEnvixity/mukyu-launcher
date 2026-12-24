@@ -46,6 +46,8 @@ pub struct ThemeSettings {
     pub hidden_games: Vec<String>,
     #[serde(default)]
     pub renderer: Renderer,
+    #[serde(default)]
+    pub close_after_thprac: bool,
     #[serde(default = "default_controller_ui")]
     pub controller_ui: i32,
     #[serde(default)]
@@ -73,6 +75,7 @@ impl Default for ThemeSettings {
             show_hidden_games: false,
             hidden_games: Vec::new(),
             renderer: Renderer::default(),
+            close_after_thprac: false,
             controller_ui: default_controller_ui(),
             controller_layout: 0,
         }

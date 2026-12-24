@@ -489,6 +489,11 @@ fn attached(pid: u32) -> bool {
 
 /// Wait briefly for the game to initialise, then attach thprac on a background
 /// thread and report the outcome through `done`.
+/// True when an `inject_async` success message means thprac is attached.
+pub fn inject_succeeded(message: &str) -> bool {
+    message.starts_with("thprac attached to ") || message.starts_with("thprac is already attached to ")
+}
+
 pub fn inject_async(
     exe: PathBuf,
     launched_pid: u32,
