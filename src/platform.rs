@@ -907,8 +907,28 @@ pub fn raise_window(window: &slint::Window) {
     }
 }
 
+/// Add extended window style bits. 32-bit user32 exports only the non-Ptr variants.
+#[cfg(windows)]
+unsafe fn add_ex_style(hwnd: windows::Win32::Foundation::HWND, extra: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE;
+    #[cfg(target_arch = "x86")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, SetWindowLongW};
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, style | extra as i32);
+    }
+    #[cfg(not(target_arch = "x86"))]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW};
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra as usize as isize);
+    }
+}
+
 /// Show a native Windows task dialog on the calling thread. Native dialogs
-/// stay visible over fullscreen games. Returns the selected button id.
+/// stay visible over fullscreen games without taking focus from them, so the
+/// game stays fullscreen and the first mouse click hits the button. Returns the
+/// selected button id.
 #[cfg(windows)]
 pub fn task_dialog(
     title: &str,
@@ -918,13 +938,32 @@ pub fn task_dialog(
     default_button: i32,
 ) -> Option<i32> {
     use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Controls::{
-        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDN_DIALOG_CONSTRUCTED,
+        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDF_NO_SET_FOREGROUND,
+        TDN_DIALOG_CONSTRUCTED,
     };
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+        SetWindowPos, HWND_TOPMOST, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+        WM_MOUSEACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
     };
+
+    unsafe extern "system" fn keep_game_focus(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _uid: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if msg == WM_MOUSEACTIVATE {
+            // Clicking a button must not activate the dialog. Activation would
+            // make a fullscreen game lose focus, minimize, and change resolution.
+            return LRESULT(MA_NOACTIVATE as isize);
+        }
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    }
 
     unsafe extern "system" fn topmost_callback(
         hwnd: HWND,
@@ -935,8 +974,17 @@ pub fn task_dialog(
     ) -> windows::core::HRESULT {
         if msg == TDN_DIALOG_CONSTRUCTED {
             unsafe {
-                let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                let _ = SetForegroundWindow(hwnd);
+                add_ex_style(hwnd, WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                let _ = SetWindowSubclass(hwnd, Some(keep_game_focus), 0, 0);
             }
         }
         windows::Win32::Foundation::S_OK
@@ -959,6 +1007,7 @@ pub fn task_dialog(
         cButtons: entries.len() as u32,
         pButtons: entries.as_ptr(),
         nDefaultButton: default_button,
+        dwFlags: TDF_NO_SET_FOREGROUND,
         pfCallback: Some(topmost_callback),
         ..Default::default()
     };
