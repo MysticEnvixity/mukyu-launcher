@@ -27,8 +27,8 @@ as well, and do not assume upstream maintainers support the additions made here.
 The `x64/` and `x86/` folders at the root of this repository hold ready-to-run
 Windows builds of version 2.0.3 for 64-bit and 32-bit Windows. They are made
 from this source with the Windows build steps in the README and
-`packaging/windows/stage.ps1`. Do not edit them by hand; rebuild them when the
-source changes.
+`packaging/windows/stage.ps1`. Do not edit them by hand; `scripts/release_refresh.ps1`
+replaces them from a successful Windows build run and then verifies the release.
 
 ## What this fork adds
 
@@ -173,11 +173,20 @@ another term.
   `thprac32.exe` and `thprac-C7.exe` are found by name, other `*thprac*.exe`
   files by search). **Clear** forgets it. The path is saved in
   `%APPDATA%\mukyulauncher\thprac.json` as `{"path": "..."}`. A hand-edited
-  file with single backslashes (not strict JSON) is still read.
-- **On launch:** when a game is started from the library and thprac is set, the
-  launcher starts the game normally and attaches thprac in the background (see
-  `src/thprac.rs`). Steam launches are skipped because the launcher does not
-  own the game process.
+  file with single backslashes (not strict JSON) is still read. The
+  **Auto-inject thprac on launch** switch (default on) turns automatic attach on
+  or off without forgetting the saved path. The **Close launcher after thprac
+  injects** switch (default off) quits the launcher once thprac attaches. The
+  General page scrolls and shows a scrollbar when the window is too short for
+  all rows.
+- **On launch:** when auto-inject is on, a game is started from the library and
+  thprac is set, the launcher starts the game normally and attaches thprac in
+  the background (see `src/thprac.rs`). Steam launches are skipped for
+  auto-inject because the launcher does not own the game process. When
+  close-after is on, the launcher watches every launch path (Steam games,
+  auto-inject failures and auto-inject off) for thprac attaching by hand, and
+  quits once the thprac signature appears. A watcher starts even when
+  auto-inject also runs, and a guard makes sure quit runs only once.
 - **thcrap games:** a thcrap launcher such as `th10 (thpatch-en).exe` starts
   helper processes (`thcrap_loader.exe`, `vpatch.exe`) and the real game
   (`th10.exe`) a few seconds later. The launcher looks for the sibling game
@@ -207,9 +216,15 @@ another term.
   does not look at thprac's log files. A game that already has the signature is
   treated as attached.
 - **Errors:** if the saved path is not found, if thprac cannot be started, or
-  if the signature does not appear in the game process, a dialog says so. The
-  signature check keeps polling for up to 10 seconds after thprac exits. A
-  successful attach shows no dialog so the game keeps focus.
+  if the signature does not appear in the game process, a dialog says so. On
+  Windows this is a native task dialog that stays on top of fullscreen games
+  and has **Choose thprac…** and **OK** buttons. **Choose thprac…** saves the new
+  executable and runs `retry_inject_async` against the running game. If the
+  retry attaches and close-after is on, the launcher quits; otherwise a
+  **thprac attached** dialog confirms it. On other platforms the Slint dialog
+  has the same buttons. The signature check keeps polling for up to 10 seconds
+  after thprac exits. A successful auto-inject shows no dialog so the game
+  keeps focus.
 
 ### Game Library additions
 
@@ -285,6 +300,8 @@ clear tracker:
   upstream PR template and AI-disclosure guidance.
 - The README, update links, packaging defaults and file version were updated for
   the MysticEnvixity fork and version 2.0.3.
+- `.github/screenshots/settings-general.jpg` shows the General settings page,
+  including the thprac switches and the scrollbar.
 
 ### Where things live
 
@@ -294,9 +311,12 @@ clear tracker:
 | Music game dropdown and unassigned-game message | `src/app/music_ui.rs` |
 | Tracker UI logic, filters, search, keyboard selection, stats publishing (`onecc_ui.rs`) | `src/app/onecc_ui.rs` |
 | Score file reader for the Clears tab import (TH6–TH20 score files) | `src/scorefile.rs` |
-| thprac path setting and auto-inject on launch (`thprac.json`) | `src/thprac.rs` |
-| thprac settings row in the General page | `ui/settings.slint`, `src/app/mod.rs` |
-| thprac attach call after a game starts | `src/app/games_ui.rs` |
+| thprac path setting, auto-inject, manual attach watcher, retry (`thprac.json`) | `src/thprac.rs` |
+| thprac settings rows, switches and General scrollbar | `ui/settings.slint`, `src/app/mod.rs` |
+| thprac attach call, watcher start and error recovery flow | `src/app/games_ui.rs` |
+| native task dialog, window raise helpers and Common Controls v6 manifest | `src/platform.rs`, `build.rs`, `packaging/windows/app.manifest` |
+| `auto_inject_thprac` and `close_after_thprac` settings (`ui_settings.json`) | `src/theme.rs` |
+| Windows smoke, release verification and release refresh scripts | `scripts/smoke_windows.ps1`, `scripts/verify_release.ps1`, `scripts/release_refresh.ps1` |
 | Clears page markup, cells and toolbar | `ui/onecc.slint` |
 | Stats tab markup and models | `ui/stats.slint` |
 | Hidden-game/show-hidden settings (`ui_settings.json`) | `src/theme.rs` |
@@ -313,6 +333,14 @@ scripts).
 - Quick type/Slint check while iterating: `cargo check --bin mukyulauncher`
 - Debug build: `cargo build`
 - Tests: `cargo test`
+- Stage build smoke check: `powershell -File scripts/smoke_windows.ps1 -AppDir build\stage -Arch x64`
+- Release check: `powershell -File scripts/verify_release.ps1 -Tag v2.0.3 -Repo MysticEnvixity/mukyu-launcher`
+- Refresh a release from a build run: set `GH_TOKEN`, then run
+  `powershell -File scripts/release_refresh.ps1 -RunId <run id> -Tag v2.0.3 -Repo MysticEnvixity/mukyu-launcher`
+  (add `-ReleaseBodyFile <file>` to replace the release notes). It downloads the
+  build artifacts, replaces `x64/` and `x86/` (keeping `README.txt` and
+  `DISCLOSURE.md`), commits and pushes, moves the tag, replaces the three Setup
+  assets, and calls `verify_release.ps1`.
 
 ### Low-memory machines
 

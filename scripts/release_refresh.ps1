@@ -4,6 +4,7 @@ param(
     [string]$Tag = "v2.0.3",
     [string]$Repo = "MysticEnvixity/mukyu-launcher",
     [string]$Token = "",
+    [string]$ReleaseBodyFile = "",
     [switch]$SkipPush,
     [switch]$SkipVerify
 )
@@ -134,8 +135,17 @@ Co-Authored-By: Freebuff <noreply@freebuff.com>
         Assert-True ($afterNames -contains $name) "Release $Tag is missing $name after refresh"
     }
 
+    if ($ReleaseBodyFile) {
+        $bodyPath = (Resolve-Path $ReleaseBodyFile).Path
+        $bodyText = [System.IO.File]::ReadAllText($bodyPath)
+        $payload = @{ body = $bodyText } | ConvertTo-Json -Depth 5
+        $payloadBytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+        Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/$($release.id)" -Headers $headers -Method Patch -Body $payloadBytes -ContentType "application/json; charset=utf-8" | Out-Null
+        Write-Host "Updated release notes from $bodyPath"
+    }
+
     if (-not $SkipVerify) {
-        & (Join-Path $PSScriptRoot "verify_release.ps1") -Tag $Tag -Repo $Repo -Token $Token -AssetsDir $assetsOut -StageX64 $stages["x64"] -StageX86 $stages["x86"] -StageArm64 $stages["arm64"]
+        & (Join-Path $PSScriptRoot "verify_release.ps1") -Tag $Tag -Repo $Repo -Token $Token -AssetsDir $assetsOut -StageX64 ($stages["x64"]) -StageX86 ($stages["x86"]) -StageArm64 ($stages["arm64"])
     }
 
     Write-Host "PASS release refresh: $Tag from run $RunId"

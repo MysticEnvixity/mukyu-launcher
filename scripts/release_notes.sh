@@ -21,8 +21,7 @@ This fork provides Windows installers only. Each installer is for one architectu
 
 ## Testing status
 
-- The fork was tested on Windows 11 (64-bit).
-- The Windows x86 build was smoke-tested only.
-- The Windows arm64 installer was not tested.
+- The fork was tested on Windows 11 (64-bit): the x64 build for the renderer, thprac switches, manual attach, failure recovery, General scrollbar and silent install/uninstall; the x86 build for launch, manual attach, close-after, smoke checks and silent install/uninstall.
+- The Windows arm64 app build runs smoke checks in GitHub Actions on a Windows ARM64 runner; the arm64 installer is unpacked and checked in GitHub Actions but was not installed on an ARM64 machine.
 - Linux builds were not tested for this fork and are not in the release files. To run it on Linux, build it from source: see the [README](https://github.com/$REPO#readme).
 EOF

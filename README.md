@@ -65,16 +65,23 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
       <br><b>Built-in reader</b>
     </td>
   </tr>
+  <tr>
+    <td colspan="2" width="50%" align="center" valign="top">
+      <a href=".github/screenshots/settings-general.jpg"><img src=".github/screenshots/settings-general.jpg" alt="General settings with the thprac section, Choose thprac and Clear buttons, auto-inject and close-after switches, and a scrollbar" width="100%"></a>
+      <br><b>General settings</b>
+    </td>
+  </tr>
 </table>
 
 ## Features
 
-- **Game library** — Launch every mainline and spin-off game from one library. Wine, GE-Proton and DOSBox-X are handled for you, with per-game launch options. You can also add your own games with a name, cover art and `.exe`. A **Random game** button (or `F5`) rolls a random game, and each game's settings has **Random shot type** (including PC-98 games and Touhou 6 New Classic) and **Open game folder**.
+- **Game library** — Launch every mainline and spin-off game from one library. Wine, GE-Proton and DOSBox-X are handled for you, with per-game launch options. You can hide games, search the library, see clear counters on cards, and add your own games with a name, cover art and `.exe`. A **Random game** button (or `F5`) rolls a random game, and each game's settings has **Random shot type** (including PC-98 games and Touhou 6 New Classic) and **Open game folder**.
+- **thprac** — Choose thprac once and attach it automatically when a game starts, or turn **Auto-inject thprac on launch** off and attach by hand. **Close launcher after thprac injects** closes the launcher once thprac is attached, with auto-inject on, with Steam games, or when you attach thprac by hand. If auto-inject fails, the error stays visible over fullscreen games and has **Choose thprac…** to pick another thprac and retry.
 - **Clears tracker** — Track clears for every built-in game, with custom notes, next-clear suggestions, filters, stats, export, and automatic saving. **Import score file…** and **Import all** fill `1CC` clears from Touhou score files from TH6 to TH20, including Touhou 18.5 `scoreth185.dat`. A tracker backup is saved before every import, and **Undo last import** restores the backup from the latest import as one undo step.
 - **Keyboard shortcuts** — `Ctrl+1` to `Ctrl+5` switch tabs, `Ctrl+F` focuses the game search box, `F5` rolls a random game, `Esc` closes open dialogs, and the arrow keys move menu, dialog, library and Clears cell selections (Enter/Space confirms).
 - **Music player** — Stream [Gensokyo Radio](https://gensokyoradio.net/) with live song info and album art, or play the soundtrack straight from your own game files, PC-98 included. The game dropdown lists every Touhou game; set a game's file in the Games tab to load its music. Favourites, shuffle and repeat.
 - **Print Works** — Download official Touhou print works and read them in the built-in PDF reader.
-- **Theming** — Dark/Light with a custom accent colour.
+- **Theming** — Dark/Light with a custom accent colour, optional system title bar, and a Software or OpenGL renderer. The General settings page scrolls and shows a scrollbar when needed.
 
 ## Notices
 
@@ -97,7 +104,7 @@ Ready-to-run Windows builds for version 2.0.3 are on the [latest release](../../
 
 The Setup files install the app with Start menu and desktop shortcut options and an uninstaller. If you use a folder copy instead, keep all files in the folder together. Do not move `MukyuLauncher.exe` away from the `assets` and `tools` folders.
 
-**Testing:** This fork was tested on Windows 11 (64-bit). The Windows x86 build was smoke-tested. The Windows arm64 installer is built by GitHub Actions and was not tested. Linux builds were **not tested** for this fork; Linux is build-from-source only (see below).
+**Testing:** This fork was tested on Windows 11 (64-bit). The x64 build was tested with thprac auto-inject, manual attach, the close-after switch, failure recovery and silent install/uninstall. The x86 build was tested for launch, thprac manual attach, close-after, smoke checks and silent install/uninstall. The arm64 app build runs smoke checks in GitHub Actions on a Windows ARM64 runner; the arm64 installer is unpacked and checked in GitHub Actions but was not installed on an ARM64 machine. Linux builds were **not tested** for this fork; Linux is build-from-source only (see below).
 
 ### Build from source
 
@@ -148,6 +155,12 @@ Before staging, get PDFium:
 | x86 (32-bit) | `bash scripts/fetch_pdfium.sh windows build/pdfium x86` |
 
 Then compile `packaging/windows/installer.iss` with Inno Setup.
+
+### Windows release checks
+
+- `scripts/smoke_windows.ps1 -AppDir <stage> -Arch <x64|x86|arm64>` checks the PE machine type, file and product version, `--version` and `--bgm-report`.
+- `scripts/verify_release.ps1 -Tag v2.0.3` downloads the three Setup files, checks SHA-256, unpacks them with innoextract 1.13, checks README/DISCLOSURE bytes, and runs silent install/uninstall tests for x64 and x86.
+- `scripts/release_refresh.ps1 -RunId <id> -Tag v2.0.3` refreshes the `x64` and `x86` folders, moves the tag, replaces the release Setup files, and runs `verify_release.ps1`. Set `GH_TOKEN` first.
 
 ## License and third-party notices
 

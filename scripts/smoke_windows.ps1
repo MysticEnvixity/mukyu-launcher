@@ -47,6 +47,12 @@ if ($vi.FileVersion -ne $Version) { throw "FileVersion '$($vi.FileVersion)' is n
 if ($vi.ProductVersion -ne $Version) { throw "ProductVersion '$($vi.ProductVersion)' is not '$Version'" }
 Write-Host "PASS version info: $Version"
 
+$binText = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($exe)).Replace("`0", "")
+if (-not $binText.Contains("Microsoft.Windows.Common-Controls") -or -not $binText.Contains("6.0.0.0")) {
+    throw "Missing the Common Controls v6 manifest in $exe"
+}
+Write-Host "PASS Common Controls v6 manifest"
+
 $hostArch = $env:PROCESSOR_ARCHITECTURE
 if ($Arch -eq "arm64" -and $hostArch -ne "ARM64") {
     Write-Host "SKIP run checks: the arm64 build cannot run on a $hostArch host"

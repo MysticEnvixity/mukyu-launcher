@@ -161,6 +161,8 @@ try {
         $vi = (Get-Item $exe).VersionInfo
         Assert-True ($vi.FileVersion -eq $version) "$($entry.Name) FileVersion '$($vi.FileVersion)' is not '$version'"
         Assert-True ($vi.ProductVersion -eq $version) "$($entry.Name) ProductVersion '$($vi.ProductVersion)' is not '$version'"
+        $binText = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($exe)).Replace("`0", "")
+        Assert-True ($binText.Contains("Microsoft.Windows.Common-Controls")) "$($entry.Name) is missing the Common Controls v6 manifest"
 
         $readmeInstalled = Read-TextNoCr (Join-Path $app "README.txt")
         $readmeRepo = Read-RepoText (Join-Path $root $entry.Readme)
