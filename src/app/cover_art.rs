@@ -19,25 +19,17 @@ pub fn crop_to_fit(image: RgbaImage, target_width: u32, target_height: u32) -> R
     .to_image()
 }
 
-pub fn round_corners(image: &mut RgbaImage, ratio: f32) {
-    let (width, height) = image.dimensions();
-    let radius = width.min(height) as f32 * ratio;
-    if radius < 1.0 {
-        return;
+pub fn shrink_to_scale(image: RgbaImage, logical_width: u32, logical_height: u32, scale: f32) -> RgbaImage {
+    let pixels = |logical: u32| ((logical as f32 * scale).ceil() as u32).max(1);
+    let (width, height) = (pixels(logical_width), pixels(logical_height));
+    if width >= image.width() || height >= image.height() {
+        return image;
     }
-    let extent = radius.ceil() as u32;
-    for y in 0..extent {
-        for x in 0..extent {
-            let dx = (radius - x as f32 - 0.5).max(0.0);
-            let dy = (radius - y as f32 - 0.5).max(0.0);
-            let coverage = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
-            if coverage >= 1.0 {
-                continue;
-            }
-            for (px, py) in [(x, y), (width - 1 - x, y), (x, height - 1 - y), (width - 1 - x, height - 1 - y)] {
-                let alpha = &mut image.get_pixel_mut(px, py).0[3];
-                *alpha = (f32::from(*alpha) * coverage).round() as u8;
-            }
-        }
-    }
+    let (step_x, step_y) = (image.width() as f32 / width as f32, image.height() as f32 / height as f32);
+    let (last_x, last_y) = ((image.width() - 1) as f32, (image.height() - 1) as f32);
+    RgbaImage::from_fn(width, height, |x, y| {
+        let u = ((x as f32 + 0.5) * step_x - 0.5).clamp(0.0, last_x);
+        let v = ((y as f32 + 0.5) * step_y - 0.5).clamp(0.0, last_y);
+        image::imageops::interpolate_bilinear(&image, u, v).unwrap_or(image::Rgba([0, 0, 0, 0]))
+    })
 }

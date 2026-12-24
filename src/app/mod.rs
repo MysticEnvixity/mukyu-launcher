@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::theme::{self, Rgb, ThemeSettings};
+use crate::theme::{self, Renderer, Rgb, ThemeSettings};
 use crate::{AppApi, AppWindow, DialogApi, DialogButton, SettingsApi, Theme};
 
 pub const ACCENT: i32 = 0;
@@ -276,6 +276,9 @@ fn setup_settings(c: &Rc<Ctx>) {
         crate::thprac::clear_path();
         c.app.global::<SettingsApi>().set_thprac_path("".into());
     });
+    s.set_opengl(c.theme.borrow().renderer == Renderer::Opengl);
+    s.set_opengl_active(!c.app.global::<Theme>().get_software_rendering());
+    s.on_set_renderer(|opengl| choose_renderer(&ctx(), opengl));
     controller::setup_ui(c);
     c.sync_picker();
 
@@ -339,6 +342,54 @@ fn setup_settings(c: &Rc<Ctx>) {
     });
 }
 
+fn choose_renderer(c: &Rc<Ctx>, opengl: bool) {
+    let s = c.app.global::<SettingsApi>();
+    if s.get_opengl() == opengl {
+        return;
+    }
+    s.set_opengl(opengl);
+    {
+        let mut settings = c.theme.borrow_mut();
+        settings.renderer = if opengl { Renderer::Opengl } else { Renderer::Software };
+        settings.save();
+    }
+    if s.get_opengl_active() == opengl {
+        return;
+    }
+    let name = if opengl { "OpenGL" } else { "software rendering" };
+    c.dialog(
+        &format!("Restart to use {name}?"),
+        &format!("Mukyu Launcher needs to restart to switch to {name}. You can also restart it later."),
+        &[("Later", NEUTRAL), ("Restart now", ACCENT)],
+        0,
+        Some(Box::new(|choice| {
+            if choice != 1 {
+                return;
+            }
+            let c = ctx();
+            match crate::relaunch(None) {
+                Ok(()) => quit(&c),
+                Err(e) => c.message("Couldn't restart", &format!("Close and reopen Mukyu Launcher to apply the change. ({e})")),
+            }
+        })),
+    );
+}
+
+fn show_opengl_error(c: &Rc<Ctx>, reason: &str) {
+    let reason = if reason.is_empty() { String::new() } else { format!(" Reason: {reason}.") };
+    c.dialog(
+        "OpenGL couldn't start",
+        &format!("Mukyu Launcher is using software rendering for now.{reason} We recommend switching back to software rendering so this doesn't happen again."),
+        &[("Keep OpenGL", NEUTRAL), ("Use software rendering", ACCENT)],
+        0,
+        Some(Box::new(|choice| {
+            if choice == 1 {
+                choose_renderer(&ctx(), false);
+            }
+        })),
+    );
+}
+
 fn setup_app_api(c: &Rc<Ctx>) {
     use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 
@@ -361,6 +412,15 @@ fn setup_app_api(c: &Rc<Ctx>) {
     let mut corners = crate::platform::WindowCorners::default();
     c.app.window().on_winit_window_event(move |window, event| {
         controller::desktop_input(event);
+        if matches!(event, WindowEvent::ScaleFactorChanged { .. }) {
+            after(0, || {
+                let c = ctx();
+                if c.app.global::<Theme>().get_software_rendering() {
+                    games_ui::load_covers(&c);
+                    print_ui::scale_changed(&c);
+                }
+            });
+        }
         if matches!(event, WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::Focused(_)
             | WindowEvent::ScaleFactorChanged { .. })
         {
@@ -389,6 +449,8 @@ fn setup_app_api(c: &Rc<Ctx>) {
         }
         if tab == 1 {
             music_ui::on_shown(&c);
+        } else if tab == 2 {
+            print_ui::on_shown(&c);
         }
         if tab == 3 {
             onecc_ui::reload(&c);
@@ -469,7 +531,7 @@ fn wait_for_previous_instance() {
     let _ = pid;
 }
 
-pub fn run(software_renderer: bool) -> anyhow::Result<()> {
+pub fn run(software_renderer: bool, mut opengl_error: Option<String>) -> anyhow::Result<()> {
     wait_for_previous_instance();
     #[cfg(target_os = "linux")]
     if std::env::var_os("MUKYU_ALLOW_MULTIPLE").is_none() && raise_existing_instance() {
@@ -497,10 +559,14 @@ pub fn run(software_renderer: bool) -> anyhow::Result<()> {
     let app = AppWindow::new()?;
     let backend = std::env::var("SLINT_BACKEND").unwrap_or_default().to_ascii_lowercase();
     let renderer = backend.strip_prefix("winit-").unwrap_or(&backend);
-    let software_renderer = software_renderer || matches!(renderer, "software" | "sw" | "skia-software");
+    let mut software_renderer = software_renderer || matches!(renderer, "software" | "sw" | "skia-software");
+    if !software_renderer && app.window().set_rendering_notifier(|_, _| {}).is_err() {
+        software_renderer = true;
+        opengl_error = Some("The graphics driver doesn't support OpenGL 2.0".into());
+    }
     app.global::<Theme>().set_software_rendering(software_renderer);
     #[cfg(not(windows))]
-    if !software_renderer && !backend.starts_with("linuxkms") {
+    if (cfg!(target_os = "linux") || !software_renderer) && !backend.starts_with("linuxkms") {
         app.set_client_corner_radius(WINDOW_CORNER_RADIUS);
     }
     let settings = ThemeSettings::load();
@@ -561,6 +627,9 @@ pub fn run(software_renderer: bool) -> anyhow::Result<()> {
     }
     music_ui::attach_media(&c);
     update_ui::setup(&c);
+    if let Some(reason) = opengl_error {
+        after(700, move || show_opengl_error(&ctx(), &reason));
+    }
     debug_hooks();
     let _controller = controller::start();
     slint::run_event_loop_until_quit()?;
@@ -691,6 +760,36 @@ fn debug_hooks() {
                     let m = c.app.global::<crate::MusicApi>();
                     m.set_mode(v.parse().unwrap_or(1));
                     m.invoke_mode_changed(m.get_mode());
+                }
+                "hover" => {
+                    let (x, y) = v.split_once('/').unwrap_or(("0", "0"));
+                    let x: f32 = x.parse().unwrap_or(0.0);
+                    let y: f32 = y.parse().unwrap_or(0.0);
+                    after(3000, move || {
+                        let c = ctx();
+                        for position in [slint::LogicalPosition::new(x - 1.0, y - 1.0), slint::LogicalPosition::new(x, y)] {
+                            c.app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+                        }
+                    });
+                }
+                "running" => {
+                    let g = c.app.global::<crate::GamesApi>();
+                    g.set_running_key(v.into());
+                    g.set_running_title("Touhou".into());
+                    g.set_running_visible(true);
+                }
+                "library" => {
+                    let mode = match v {
+                        "split" => crate::LibraryMode::Split,
+                        "carousel" => crate::LibraryMode::Carousel,
+                        _ => crate::LibraryMode::Grid,
+                    };
+                    after(3000, move || {
+                        let c = ctx();
+                        let g = c.app.global::<crate::GamesApi>();
+                        g.set_initial_library_mode(mode);
+                        g.invoke_library_mode_changed(mode);
+                    });
                 }
                 _ => {}
             }

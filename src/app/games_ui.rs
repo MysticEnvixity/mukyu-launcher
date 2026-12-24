@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use super::{cover_art, ctx, post, Ctx, ACCENT, NEUTRAL};
 use crate::filepicker::{self, Picked};
@@ -59,6 +59,8 @@ pub struct GamesState {
     add_picker_open: bool,
     /// Key of the game shown by the last random pick, so "Roll again" avoids it.
     last_random: Option<String>,
+    covers_loaded: bool,
+    grid_scale: f32,
 }
 
 fn build_infos(custom: &[CustomGame]) -> Vec<CardInfo> {
@@ -97,10 +99,10 @@ fn make_row(info: &CardInfo, config: &GameConfig, tracker: &onecc::OneccSave, ic
             .cover
             .as_ref()
             .and_then(|p| decode_scaled(p, 96))
-            .map(|icon| Image::from_rgba8(to_pixels(&icon)))
+            .map(|icon| to_pixels(&icon).into_image())
             .unwrap_or_default(),
         None => decode_scaled(&icon_dir.join(format!("{}.png", info.key)), 32)
-            .map(|icon| Image::from_rgba8(to_pixels(&icon)))
+            .map(|icon| to_pixels(&icon).into_image())
             .unwrap_or_default(),
     };
     GameCardData {
@@ -134,8 +136,21 @@ fn picker_directory_file() -> PathBuf {
 }
 
 const COVER_PX: u32 = 350;
+const GRID_COVER: (u32, u32) = (186, 184);
 
-pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
+pub enum Pixels {
+    Rgb(SharedPixelBuffer<Rgb8Pixel>),
+    Rgba(SharedPixelBuffer<Rgba8Pixel>),
+}
+
+impl Pixels {
+    pub fn into_image(self) -> Image {
+        match self {
+            Pixels::Rgb(pixels) => Image::from_rgb8(pixels),
+            Pixels::Rgba(pixels) => Image::from_rgba8(pixels),
+        }
+    }
+}
 
 pub fn decode_scaled(path: &Path, max_short: u32) -> Option<image::RgbaImage> {
     let img = image::open(path).ok()?;
@@ -150,18 +165,151 @@ pub fn decode_scaled(path: &Path, max_short: u32) -> Option<image::RgbaImage> {
 }
 
 pub fn to_pixels(img: &image::RgbaImage) -> Pixels {
-    SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height())
+    let (width, height) = img.dimensions();
+    if img.pixels().all(|p| p.0[3] == u8::MAX) {
+        let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
+        for (dst, src) in pixels.make_mut_bytes().chunks_exact_mut(3).zip(img.as_raw().chunks_exact(4)) {
+            dst.copy_from_slice(&src[..3]);
+        }
+        Pixels::Rgb(pixels)
+    } else {
+        Pixels::Rgba(SharedPixelBuffer::clone_from_slice(img.as_raw(), width, height))
+    }
 }
 
-fn grayscale(img: &image::RgbaImage) -> image::RgbaImage {
-    let mut out = img.clone();
-    for p in out.pixels_mut() {
-        let [r, g, b, a] = p.0;
+fn grayscale(bytes: &mut [u8], channels: usize) {
+    for p in bytes.chunks_exact_mut(channels) {
+        let (r, g, b) = (p[0], p[1], p[2]);
         let l = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
         let m = |c: u8| ((c as f32 * 0.15 + l * 0.85) * 0.8).round().clamp(0.0, 255.0) as u8;
-        p.0 = [m(r), m(g), m(b), a];
+        p[0] = m(r);
+        p[1] = m(g);
+        p[2] = m(b);
     }
-    out
+}
+
+fn gray_of(color: &Image) -> Image {
+    if let Some(mut pixels) = color.to_rgb8() {
+        grayscale(pixels.make_mut_bytes(), 3);
+        Image::from_rgb8(pixels)
+    } else if let Some(mut pixels) = color.to_rgba8() {
+        grayscale(pixels.make_mut_bytes(), 4);
+        Image::from_rgba8(pixels)
+    } else {
+        Image::default()
+    }
+}
+
+fn gray_source(row: &GameCardData) -> &Image {
+    if row.grid_cover.size().width > 0 { &row.grid_cover } else { &row.cover }
+}
+
+fn grid_shown(c: &Ctx) -> bool {
+    matches!(c.theme.borrow().library_view, LibraryView::Grid)
+}
+
+fn software_rendering(c: &Ctx) -> bool {
+    c.app.global::<Theme>().get_software_rendering()
+}
+
+fn ensure_gray(c: &Ctx, row: &mut GameCardData) {
+    if software_rendering(c) && row.grid_cover.size().width == 0 {
+        return;
+    }
+    if !row.has_exe && row.loaded && row.gray.size().width == 0 && grid_shown(c) {
+        row.gray = gray_of(gray_source(row));
+    }
+}
+
+fn fill_grays(c: &Ctx) {
+    let m = cards(c);
+    for i in 0..m.row_count() {
+        let Some(row) = m.row_data(i) else { continue };
+        if !row.has_exe && row.loaded && row.gray.size().width == 0 {
+            super::update_row(&m, i, |row| ensure_gray(c, row));
+        }
+    }
+}
+
+pub fn load_covers(c: &Ctx) {
+    let software = software_rendering(c);
+    let grid_view = grid_shown(c);
+    let scale = c.app.window().scale_factor();
+    let (full, grid) = {
+        let mut g = c.games.borrow_mut();
+        let full = (!software || !grid_view) && !g.covers_loaded;
+        let grid = software && grid_view && scale > g.grid_scale;
+        g.covers_loaded |= full;
+        if grid {
+            g.grid_scale = scale;
+        }
+        (full, grid)
+    };
+    if !full && !grid {
+        return;
+    }
+    let all = all_cards(c);
+    let jobs: Arc<Vec<(usize, PathBuf, bool)>> = Arc::new(
+        c.games
+            .borrow()
+            .infos
+            .iter()
+            .enumerate()
+            .filter_map(|(i, info)| {
+                let path = info.cover.as_ref()?;
+                if !path.is_file() {
+                    return None;
+                }
+                let need_gray = grid_view && !all.row_data(i).map_or(false, |row| row.has_exe);
+                Some((i, path.clone(), need_gray))
+            })
+            .collect(),
+    );
+    if jobs.is_empty() {
+        return;
+    }
+    let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for _ in 0..4.min(jobs.len()) {
+        let jobs = jobs.clone();
+        let next = next.clone();
+        std::thread::Builder::new()
+            .name("cover-loader".into())
+            .spawn(move || loop {
+                let j = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((i, path, need_gray)) = jobs.get(j) else { break };
+                let (i, path, need_gray) = (*i, path.clone(), *need_gray);
+                let Some(mut img) = decode_scaled(&path, COVER_PX) else { continue };
+                if grid {
+                    img = cover_art::crop_to_fit(img, GRID_COVER.0, GRID_COVER.1);
+                    img = cover_art::shrink_to_scale(img, GRID_COVER.0, GRID_COVER.1, scale);
+                }
+                let color = to_pixels(&img);
+                let gray = need_gray.then(|| {
+                    grayscale(&mut img, 4);
+                    to_pixels(&img)
+                });
+                drop(img);
+                post(move |c| {
+                    if grid && c.games.borrow().grid_scale != scale {
+                        return;
+                    }
+                    super::update_row(&all_cards(c), i, |row| {
+                        if grid {
+                            row.grid_cover = color.into_image();
+                        } else {
+                            row.cover = color.into_image();
+                        }
+                        if let Some(gray) = gray {
+                            row.gray = gray.into_image();
+                        }
+                        row.loaded = true;
+                        ensure_gray(c, row);
+                    });
+                    publish_card(c, i);
+                });
+            })
+            .ok();
+    }
 }
 
 fn refresh_any_unset(c: &Ctx) {
@@ -279,9 +427,18 @@ fn spawn_cover_loads(c: &Ctx, jobs: Vec<(usize, PathBuf)>) {
     if jobs.is_empty() {
         return;
     }
-    let jobs = Arc::new(jobs);
+    let software = software_rendering(c);
+    let scale = c.app.window().scale_factor();
+    let all = all_cards(c);
+    let jobs: Arc<Vec<(usize, PathBuf, bool)>> = Arc::new(
+        jobs.into_iter()
+            .map(|(i, path)| {
+                let need_gray = !all.row_data(i).map_or(false, |row| row.has_exe);
+                (i, path, need_gray)
+            })
+            .collect(),
+    );
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let rounding = c.app.global::<Theme>().get_game_cover_rounding();
     for _ in 0..4.min(jobs.len()) {
         let jobs = jobs.clone();
         let next = next.clone();
@@ -289,24 +446,28 @@ fn spawn_cover_loads(c: &Ctx, jobs: Vec<(usize, PathBuf)>) {
             .name("cover-loader".into())
             .spawn(move || loop {
                 let j = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some((i, path)) = jobs.get(j) else { break };
-                let (i, path) = (*i, path.clone());
-                let Some(mut img) = decode_scaled(&path, COVER_PX) else { continue };
-                let grid = (rounding > 0.0 && img.width() != img.height()).then(|| {
-                    let mut grid = cover_art::crop_to_fit(img.clone(), 186, 184);
-                    cover_art::round_corners(&mut grid, rounding);
-                    grid
-                });
-                cover_art::round_corners(&mut img, rounding);
-                let gray = to_pixels(&grayscale(grid.as_ref().unwrap_or(&img)));
+                let Some((i, path, need_gray)) = jobs.get(j) else { break };
+                let (i, path, need_gray) = (*i, path.clone(), *need_gray);
+                let Some(img) = decode_scaled(&path, COVER_PX) else { continue };
                 let color = to_pixels(&img);
-                let grid = grid.as_ref().map(to_pixels);
+                let gray = need_gray.then(|| {
+                    let mut gray_img = img.clone();
+                    grayscale(&mut gray_img, 4);
+                    to_pixels(&gray_img)
+                });
+                let grid = software.then(|| {
+                    let mut grid_img = cover_art::crop_to_fit(img.clone(), GRID_COVER.0, GRID_COVER.1);
+                    grid_img = cover_art::shrink_to_scale(grid_img, GRID_COVER.0, GRID_COVER.1, scale);
+                    to_pixels(&grid_img)
+                });
+                drop(img);
                 post(move |c| {
                     super::update_row(&all_cards(c), i, |row| {
-                        row.cover = Image::from_rgba8(color);
-                        row.grid_cover = grid.map(Image::from_rgba8).unwrap_or_default();
-                        row.gray = Image::from_rgba8(gray);
+                        row.cover = color.into_image();
+                        row.grid_cover = grid.map(Pixels::into_image).unwrap_or_default();
+                        row.gray = gray.map(Pixels::into_image).unwrap_or_default();
                         row.loaded = true;
+                        ensure_gray(c, row);
                     });
                     publish_card(c, i);
                 });
@@ -342,13 +503,17 @@ pub fn setup(c: &Rc<Ctx>) {
     });
     api.on_library_mode_changed(|mode| {
         let c = ctx();
-        let mut settings = c.theme.borrow_mut();
-        settings.library_view = match mode {
-            LibraryMode::Grid => LibraryView::Grid,
-            LibraryMode::Split => LibraryView::Split,
-            LibraryMode::Carousel => LibraryView::Carousel,
-        };
-        settings.save();
+        {
+            let mut settings = c.theme.borrow_mut();
+            settings.library_view = match mode {
+                LibraryMode::Grid => LibraryView::Grid,
+                LibraryMode::Split => LibraryView::Split,
+                LibraryMode::Carousel => LibraryView::Carousel,
+            };
+            settings.save();
+        }
+        load_covers(&c);
+        fill_grays(&c);
     });
     let settings = c.app.global::<GameSettingsApi>();
     settings.set_windows(cfg!(windows));
@@ -359,15 +524,11 @@ pub fn setup(c: &Rc<Ctx>) {
     settings.set_managed_runner(games::MANAGED_NAME.into());
     rebuild_cards(c);
 
-    let jobs: Vec<(usize, PathBuf)> = c
-        .games
-        .borrow()
-        .infos
-        .iter()
-        .enumerate()
-        .filter_map(|(i, info)| info.cover.clone().filter(|p| p.is_file()).map(|p| (i, p)))
-        .collect();
-    spawn_cover_loads(c, jobs);
+    if software_rendering(c) {
+        super::after(0, || load_covers(&ctx()));
+    } else {
+        load_covers(c);
+    }
 
     api.on_card_clicked(|i| {
         let c = ctx();
@@ -460,7 +621,10 @@ pub fn setup(c: &Rc<Ctx>) {
             }
             games::save_config(&g.config);
         }
-        super::update_row(&all_cards(&c), i as usize, |r| r.has_exe = false);
+        super::update_row(&all_cards(&c), i as usize, |r| {
+            r.has_exe = false;
+            ensure_gray(&c, r);
+        });
         publish_card(&c, i as usize);
         refresh_any_unset(&c);
         let settings = c.app.global::<GameSettingsApi>();
@@ -825,7 +989,7 @@ fn choose_add_cover(c: &Rc<Ctx>) {
                 Picked::File(path) => match decode_scaled(&path, COVER_PX) {
                     Some(img) => {
                         api.set_cover_path(path.display().to_string().into());
-                        api.set_cover_preview(Image::from_rgba8(to_pixels(&img)));
+                        api.set_cover_preview(to_pixels(&img).into_image());
                         api.set_error("".into());
                     }
                     None => api.set_error("Could not read that image file. Choose a PNG or JPG image.".into()),
@@ -970,7 +1134,7 @@ fn change_custom_cover(c: &Rc<Ctx>) {
                         let _ = std::fs::remove_file(games::custom_cover_path(&old));
                     }
                     let icon = decode_scaled(&dest, 96)
-                        .map(|ic| Image::from_rgba8(to_pixels(&ic)))
+                        .map(|ic| to_pixels(&ic).into_image())
                         .unwrap_or_default();
                     if let Some(all) = c.games.borrow().all.clone() {
                         super::update_row(&all, i, |row| {

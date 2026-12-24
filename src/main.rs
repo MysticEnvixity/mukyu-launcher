@@ -35,12 +35,17 @@ fn main() {
         dev_report(args.iter().any(|a| a == "--decode-test"));
         return;
     }
-    let software = std::env::var_os(SOFTWARE_RENDERER_ENV).is_some();
+    let opengl_error = std::env::var(OPENGL_ERROR_ENV).ok();
+    let software = use_software_renderer();
+    if opengl_error.is_some() {
+        std::env::remove_var(OPENGL_ERROR_ENV);
+        std::env::remove_var(SOFTWARE_RENDERER_ENV);
+    }
     #[cfg(target_os = "linux")]
     if !software {
         platform::pick_egl_vendor();
     }
-    let result = std::panic::catch_unwind(|| app::run(software));
+    let result = std::panic::catch_unwind(|| app::run(software, opengl_error));
     let failure = match result {
         Ok(Ok(())) => return,
         Ok(Err(e)) => format!("{e:#}"),
@@ -50,7 +55,7 @@ fn main() {
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "unknown error".into()),
     };
-    if !software && is_graphics_failure(&failure) && relaunch_with_software_renderer() {
+    if !software && is_graphics_failure(&failure) && relaunch(Some(&graphics_failure_reason(&failure))).is_ok() {
         return;
     }
     eprintln!("Mukyu Launcher failed to start: {failure}");
@@ -59,20 +64,40 @@ fn main() {
 }
 
 const SOFTWARE_RENDERER_ENV: &str = "MUKYU_SOFTWARE_RENDERER";
+const RENDERER_ENV: &str = "MUKYU_RENDERER";
+const OPENGL_ERROR_ENV: &str = "MUKYU_OPENGL_ERROR";
+
+fn use_software_renderer() -> bool {
+    if std::env::var_os(SOFTWARE_RENDERER_ENV).is_some() {
+        return true;
+    }
+    let is_set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    match std::env::var(RENDERER_ENV).unwrap_or_default().to_ascii_lowercase().as_str() {
+        "software" => true,
+        "opengl" => false,
+        _ => !is_set("SLINT_BACKEND") && theme::ThemeSettings::load().renderer == theme::Renderer::Software,
+    }
+}
 
 fn is_graphics_failure(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     ["opengl", "gl configuration", "glutin", "egl", "wgl", "glx", "gl context"].iter().any(|k| text.contains(k))
 }
 
-fn relaunch_with_software_renderer() -> bool {
+fn graphics_failure_reason(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    let line = ["with glutin: ", "FemtoVG Renderer: ", "internal error: "]
+        .iter()
+        .find_map(|mark| line.split_once(mark).map(|(_, rest)| rest))
+        .unwrap_or(line);
+    line.trim().trim_end_matches('.').chars().take(200).collect()
+}
+
+pub fn relaunch(opengl_error: Option<&str>) -> std::io::Result<()> {
     let appimage = update::running_appimage();
     let program = match &appimage {
         Some(path) => path.clone(),
-        None => match std::env::current_exe() {
-            Ok(path) => path,
-            Err(_) => return false,
-        },
+        None => std::env::current_exe()?,
     };
     let mut cmd = std::process::Command::new(program);
     if appimage.is_some() {
@@ -85,9 +110,11 @@ fn relaunch_with_software_renderer() -> bool {
         cmd.env_remove("__EGL_VENDOR_LIBRARY_FILENAMES").env_remove(platform::EGL_PICK_MARK);
     }
     cmd.args(std::env::args_os().skip(1)).env("MUKYU_WAIT_PID", std::process::id().to_string());
-    cmd.env(SOFTWARE_RENDERER_ENV, "1");
+    if let Some(reason) = opengl_error {
+        cmd.env(SOFTWARE_RENDERER_ENV, "1").env(OPENGL_ERROR_ENV, reason);
+    }
     platform::detach(&mut cmd);
-    cmd.spawn().is_ok()
+    cmd.spawn().map(|_| ())
 }
 
 fn show_startup_error(message: &str) {
@@ -144,4 +171,21 @@ fn dev_report(decode: bool) {
         }
     }
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opengl_failures_give_a_readable_reason() {
+        let text = "Error creating OpenGL display (Ok(Wayland(..))) with glutin: provided display handle is not supported.";
+        assert!(is_graphics_failure(text));
+        assert_eq!(graphics_failure_reason(text), "provided display handle is not supported");
+        assert_eq!(
+            graphics_failure_reason("internal error: Could not find any matching GL configuration"),
+            "Could not find any matching GL configuration"
+        );
+        assert_eq!(graphics_failure_reason("Cannot create OpenGL context: bad config\nmore"), "Cannot create OpenGL context: bad config");
+    }
 }

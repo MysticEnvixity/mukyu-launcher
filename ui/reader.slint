@@ -302,9 +302,6 @@ export component ReaderWindow inherits Window {
                             border-color: Theme.accent;
                             transform-scale: parent.down ? 0.85 : parent.hot ? 1.25 : 1;
                             transform-origin: { x: self.width / 2, y: self.height / 2 };
-                            drop-shadow-blur: 6px;
-                            drop-shadow-offset-y: 1px;
-                            drop-shadow-color: #00000099;
                             animate x { duration: parent.dragging ? 0ms : 160ms; }
                             animate transform-scale { duration: 260ms; easing: Ease.spring; }
                             animate border-width { duration: 160ms; }

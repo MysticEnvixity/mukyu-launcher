@@ -1,6 +1,6 @@
 [package]
 name = "mukyulauncher"
-version = "2.0.2"
+version = "2.0.3"
 edition = "2021"
 rust-version = "1.92"
 license = "AGPL-3.0-or-later"
@@ -71,3 +71,7 @@ opt-level = 3
 lto = "thin"
 codegen-units = 4
 strip = true
+
+[patch.crates-io]
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }
+softbuffer = { path = "vendor/softbuffer" }

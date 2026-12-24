@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rand::seq::SliceRandom;
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Image};
 
-use super::{cover_art, ctx, games_ui, model, post, Ctx};
+use super::{ctx, games_ui, model, post, Ctx};
 use crate::media::{self, Backend, MediaCommand, MediaState};
 use crate::music::bgm::{self, AssignedGame};
 use crate::music::engine::{Engine, Input, Playback, State};
@@ -15,11 +15,12 @@ use crate::music::radio::{self, NowPlaying};
 use crate::music::{pc98, titles, GameTrack, Source};
 use crate::theme::{self, Rgb};
 use crate::util::fmt_time;
-use crate::{AppApi, MenuItem, MusicApi, Theme, TrackRow};
+use crate::{AppApi, MenuItem, MusicApi, TrackRow};
 
 const COVER_PX: u32 = 800;
 const METADATA_INTERVAL: Duration = Duration::from_secs(10);
 const RECONNECT_MS: u64 = 2500;
+const AUDIO_IDLE_CLOSE: Duration = Duration::from_secs(60);
 const PREPARED_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const TRACK_PREFIX: &str = "/com/github/Lyrilika/MukyuLauncher/track/";
 
@@ -33,6 +34,7 @@ pub struct MusicState {
     engine: Option<Result<Engine, String>>,
     pending_engine: Option<std::sync::mpsc::Receiver<Result<Engine, String>>>,
     playback: Option<Playback>,
+    audio_idle_since: Option<Instant>,
     mode: Mode,
     playing: bool,
     volume: f64,
@@ -82,6 +84,7 @@ impl MusicState {
             engine: None,
             pending_engine: None,
             playback: None,
+            audio_idle_since: None,
             mode: Mode::Game,
             playing: false,
             volume: titles::load_volume(),
@@ -366,7 +369,7 @@ pub fn refresh_palette(c: &Ctx) {
     t.set_mu_track(color(p.track));
 }
 
-fn prepare_art(img: image::DynamicImage, rounding: f32) -> (SharedPixelBuffer<Rgba8Pixel>, Rgb) {
+fn prepare_art(img: image::DynamicImage) -> (games_ui::Pixels, Rgb) {
     let (w, h) = (img.width(), img.height());
     let side = w.min(h);
     let mut sq = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
@@ -375,19 +378,18 @@ fn prepare_art(img: image::DynamicImage, rounding: f32) -> (SharedPixelBuffer<Rg
     }
     let tiny = sq.resize_exact(32, 32, image::imageops::FilterType::Triangle).to_rgb8();
     let rgb = theme::dominant_rgb(tiny.as_raw(), 3);
-    let mut rgba = sq.into_rgba8();
-    cover_art::round_corners(&mut rgba, rounding);
+    let rgba = sq.into_rgba8();
     (games_ui::to_pixels(&rgba), rgb)
 }
 
-fn apply_art(c: &Rc<Ctx>, gen: u64, pixels: Option<SharedPixelBuffer<Rgba8Pixel>>, rgb: Option<Rgb>) {
+fn apply_art(c: &Rc<Ctx>, gen: u64, pixels: Option<games_ui::Pixels>, rgb: Option<Rgb>) {
     if c.music.borrow().art_gen != gen {
         return;
     }
     let a = api(c);
     match pixels {
         Some(p) => {
-            a.set_art(Image::from_rgba8(p));
+            a.set_art(p.into_image());
             a.set_has_art(true);
         }
         None => {
@@ -415,14 +417,13 @@ fn load_album_art(c: &Rc<Ctx>, album_art: &str) {
     }
     media_changed(c);
     let gen = c.music.borrow().art_gen;
-    let rounding = c.app.global::<Theme>().get_music_cover_rounding();
     std::thread::spawn(move || {
         let mut all = urls;
         all.push(radio::LOGO_URL.into());
         for url in all {
             let Ok(bytes) = radio::fetch_bytes(&url) else { continue };
             let Ok(img) = image::load_from_memory(&bytes) else { continue };
-            let (pixels, rgb) = prepare_art(img, rounding);
+            let (pixels, rgb) = prepare_art(img);
             post(move |c| apply_art(c, gen, Some(pixels), Some(rgb)));
             return;
         }
@@ -450,11 +451,10 @@ fn load_local_art(c: &Rc<Ctx>, key: &str) {
         m.local_art_key = Some(key.to_string());
     }
     let gen = c.music.borrow().art_gen;
-    let rounding = c.app.global::<Theme>().get_music_cover_rounding();
     std::thread::spawn(move || {
         match image::open(&path) {
             Ok(img) => {
-                let (pixels, rgb) = prepare_art(img, rounding);
+                let (pixels, rgb) = prepare_art(img);
                 post(move |c| apply_art(c, gen, Some(pixels), Some(rgb)));
             }
             Err(_) => post(move |c| apply_art(c, gen, None, None)),
@@ -1398,8 +1398,24 @@ fn set_repeat(c: &Rc<Ctx>, mode: u8) {
 }
 
 
+fn close_idle_audio(c: &Rc<Ctx>) {
+    let visible = page_visible(c);
+    let mut m = c.music.borrow_mut();
+    let idle = matches!(m.engine, Some(Ok(_))) && m.playback.is_none() && !m.playing && m.preparing.is_none() && m.reconnect_timer.is_none() && !visible;
+    if !idle {
+        m.audio_idle_since = None;
+        return;
+    }
+    let since = *m.audio_idle_since.get_or_insert_with(Instant::now);
+    if since.elapsed() >= AUDIO_IDLE_CLOSE {
+        m.audio_idle_since = None;
+        m.engine = None;
+    }
+}
+
 fn tick(c: &Rc<Ctx>) {
     poll_engine(c);
+    close_idle_audio(c);
     let (mode, playing) = {
         let m = c.music.borrow();
         (m.mode, m.playing)

@@ -206,11 +206,7 @@ component PrintCard inherits Rectangle {
         border-width: 1px;
         border-color: root.hot ? Theme.alpha(Theme.accent, 0.55) : Theme.alpha(Theme.fg, 0.07);
         background: root.hot ? Theme.alpha(Theme.fg, 0.07) : Theme.alpha(Theme.fg, 0.035);
-        drop-shadow-blur: root.hot ? 26px : 0px;
-        drop-shadow-offset-y: root.hot ? 10px : 0px;
-        drop-shadow-color: Theme.alpha(#000000, root.hot ? 0.28 : 0);
         animate background, border-color { duration: 160ms; }
-        animate drop-shadow-blur, drop-shadow-offset-y, drop-shadow-color { duration: 260ms; easing: ease-out; }
 
         cover := Rectangle {
             x: 16px;
@@ -218,14 +214,10 @@ component PrintCard inherits Rectangle {
             width: 220px;
             height: 300px;
             border-radius: 10px;
-            drop-shadow-blur: root.hot ? 30px : 20px;
-            drop-shadow-offset-y: root.hot ? 14px : 8px;
-            drop-shadow-color: root.hot ? #00000085 : #00000073;
             background: Theme.alpha(Theme.fg, 0.05);
             transform-scale: root.hot ? 1.035 : 1;
             transform-origin: { x: self.width / 2, y: self.height / 2 };
             animate transform-scale { duration: 380ms; easing: spring(0.25); }
-            animate drop-shadow-blur, drop-shadow-offset-y, drop-shadow-color { duration: 300ms; easing: ease-out; }
             Rectangle {
                 border-radius: 10px;
                 clip: true;

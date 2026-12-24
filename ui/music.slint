@@ -176,13 +176,6 @@ component PlayButton inherits Rectangle {
     height: 76px;
     property <bool> enabled: MusicApi.play-enabled;
     property <int> ripples: 0;
-    glow := Rectangle {
-        border-radius: 38px;
-        drop-shadow-blur: root.hot ? 34px : MusicApi.playing ? 28px : 26px;
-        drop-shadow-color: Theme.alpha(Theme.mu-primary, root.hot ? 0.52 : MusicApi.playing ? 0.40 : 0.34);
-        background: Theme.alpha(Theme.mu-primary, 0.01);
-        animate drop-shadow-blur, drop-shadow-color { duration: 220ms; }
-    }
     face := Rectangle {
         border-radius: MusicApi.playing ? 26px : 38px;
         background: root.down ? Theme.mu-primary-container : Theme.mu-primary;
@@ -1003,7 +996,7 @@ export component MusicPage inherits Rectangle {
             height: parent.art-size;
             art-swap := Replay { gen: MusicApi.art-gen; length: 560ms; }
             wrap := Rectangle {
-                private property <length> art-radius: Theme.software-rendering ? self.width * Theme.music-cover-rounding : 34px;
+                private property <length> art-radius: 34px;
                 transform-scale: (MusicApi.playing ? 1 : 0.92) * (0.93 + 0.07 * art-swap.t);
                 transform-origin: { x: self.width / 2, y: self.height / 2 };
                 opacity: art-swap.t;
@@ -1011,9 +1004,6 @@ export component MusicPage inherits Rectangle {
                 Rectangle {
                     border-radius: wrap.art-radius;
                     background: Theme.mu-primary-container;
-                    drop-shadow-blur: MusicApi.playing ? 64px : 56px;
-                    drop-shadow-color: Theme.alpha(Theme.mu-primary, MusicApi.playing ? 0.45 : 0.34);
-                    animate drop-shadow-blur, drop-shadow-color, background { duration: 500ms; }
                 }
                 Rectangle {
                     border-radius: wrap.art-radius;

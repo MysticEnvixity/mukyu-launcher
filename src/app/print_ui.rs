@@ -13,6 +13,7 @@ use crate::{DownloadApi, PrintApi, PrintWorkData, Theme};
 pub struct PrintState {
     items: Option<ModelRc<PrintWorkData>>,
     download: Option<Download>,
+    thumb_scale: f32,
 }
 
 struct Download {
@@ -24,6 +25,51 @@ struct Download {
 
 fn items(c: &Ctx) -> ModelRc<PrintWorkData> {
     c.print.borrow().items.clone().expect("print model")
+}
+
+pub fn on_shown(c: &Ctx) {
+    if c.app.global::<Theme>().get_software_rendering() {
+        load_thumbs(c);
+    }
+}
+
+pub fn scale_changed(c: &Ctx) {
+    if c.print.borrow().thumb_scale > 0.0 {
+        on_shown(c);
+    }
+}
+
+fn load_thumbs(c: &Ctx) {
+    let scale = c.app.window().scale_factor();
+    if scale <= c.print.borrow().thumb_scale {
+        return;
+    }
+    c.print.borrow_mut().thumb_scale = scale;
+    let software_rendering = c.app.global::<Theme>().get_software_rendering();
+    std::thread::Builder::new()
+        .name("pw-thumbs".into())
+        .spawn(move || {
+            for (i, w) in PRINTWORKS.iter().enumerate() {
+                let Ok(img) = image::open(pw::thumb_path(w.cover)) else { continue };
+                let img = if img.width() > 360 || img.height() > 500 { img.resize(360, 500, image::imageops::FilterType::Triangle) } else { img };
+                let mut rgba = img.into_rgba8();
+                if software_rendering {
+                    rgba = cover_art::crop_to_fit(rgba, 220, 300);
+                    rgba = cover_art::shrink_to_scale(rgba, 220, 300, scale);
+                }
+                let pixels = super::games_ui::to_pixels(&rgba);
+                post(move |c| {
+                    if c.print.borrow().thumb_scale != scale {
+                        return;
+                    }
+                    super::update_row(&items(c), i, |r| {
+                        r.cover = pixels.into_image();
+                        r.loaded = true;
+                    });
+                });
+            }
+        })
+        .ok();
 }
 
 pub fn setup(c: &Rc<Ctx>) {
@@ -52,26 +98,9 @@ pub fn setup(c: &Rc<Ctx>) {
     let api = c.app.global::<PrintApi>();
     api.set_items(model);
 
-    let software_rendering = c.app.global::<Theme>().get_software_rendering();
-    std::thread::Builder::new()
-        .name("pw-thumbs".into())
-        .spawn(move || {
-            for (i, w) in PRINTWORKS.iter().enumerate() {
-                let Ok(img) = image::open(pw::thumb_path(w.cover)) else { continue };
-                let img = if img.width() > 360 || img.height() > 500 { img.resize(360, 500, image::imageops::FilterType::Triangle) } else { img };
-                let mut rgba = img.into_rgba8();
-                if software_rendering {
-                    rgba = cover_art::crop_to_fit(rgba, 220, 300);
-                    cover_art::round_corners(&mut rgba, 10.0 / 220.0);
-                }
-                let pixels = super::games_ui::to_pixels(&rgba);
-                post(move |c| super::update_row(&items(c), i, |r| {
-                    r.cover = Image::from_rgba8(pixels);
-                    r.loaded = true;
-                }));
-            }
-        })
-        .ok();
+    if !c.app.global::<Theme>().get_software_rendering() {
+        load_thumbs(c);
+    }
 
     api.on_read(|i| {
         let c = ctx();
