@@ -1,4 +1,4 @@
-Mukyu Launcher 2.0.4 - Windows on ARM (arm64)
+Mukyu Launcher 2.0.5 - Windows on ARM (arm64)
 =============================================
 
 THIS PROJECT WAS MADE WITH AI.

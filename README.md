@@ -2,7 +2,7 @@
   <img src="assets/icons/hicolor/scalable/apps/mukyulauncher.png" alt="Mukyu Launcher icon" width="128" height="128">
 </p>
 
-<h1 align="center">Mukyu Launcher 2.0.4</h1>
+<h1 align="center">Mukyu Launcher 2.0.5</h1>
 
 <p align="center">
   <b>Community fork maintained by <a href="https://github.com/MysticEnvixity">MysticEnvixity</a></b>
@@ -96,7 +96,7 @@ Mukyu Launcher brings your Touhou collection and related media into one app: lau
 
 ### Download (Recommended)
 
-Ready-to-run Windows builds for version 2.0.4 are on the [latest release](../../releases/latest) as Setup installers. The ready-to-run x64 and x86 builds are also in the [x64 folder](x64) and [x86 folder](x86) of this repository.
+Ready-to-run Windows builds for version 2.0.5 are on the [latest release](../../releases/latest) as Setup installers. The ready-to-run x64 and x86 builds are also in the [x64 folder](x64) and [x86 folder](x86) of this repository.
 
 - **64-bit Windows (x64):** run `Mukyu_Launcher_Setup.exe` from the latest release.
 - **64-bit Windows on ARM (arm64):** run `Mukyu_Launcher_Setup_arm64.exe` from the latest release.
@@ -104,7 +104,7 @@ Ready-to-run Windows builds for version 2.0.4 are on the [latest release](../../
 
 The Setup files install the app with Start menu and desktop shortcut options and an uninstaller. If you use a folder copy instead, keep all files in the folder together. Do not move `MukyuLauncher.exe` away from the `assets` and `tools` folders.
 
-**Testing:** This fork was tested on Windows 11 (64-bit). The x64 build was tested with thprac auto-inject, manual attach, the close-after switch, failure recovery, the fullscreen error dialog and silent install/uninstall. The x86 build was tested for launch, thprac manual attach, close-after, the fullscreen error dialog, smoke checks and silent install/uninstall. The arm64 app build runs smoke checks in GitHub Actions on a Windows ARM64 runner; the arm64 installer is unpacked and checked in GitHub Actions but was not installed on an ARM64 machine. Linux builds were **not tested** for this fork; Linux is build-from-source only (see below).
+**Testing:** This fork was tested on Windows 11 (64-bit). The 2.0.5 x64 build was started and opened the main window; the new library filters and settings were not clicked through by hand. The x64 build was tested with thprac auto-inject, manual attach, the close-after switch, failure recovery, the fullscreen error dialog and silent install/uninstall. The x86 build was tested for launch, thprac manual attach, close-after, the fullscreen error dialog, smoke checks and silent install/uninstall. The arm64 app build runs smoke checks in GitHub Actions on a Windows ARM64 runner; the arm64 installer is unpacked and checked in GitHub Actions but was not installed on an ARM64 machine. Linux builds were **not tested** for this fork; Linux is build-from-source only (see below).
 
 ### Build from source
 
@@ -159,8 +159,8 @@ Then compile `packaging/windows/installer.iss` with Inno Setup.
 ### Windows release checks
 
 - `scripts/smoke_windows.ps1 -AppDir <stage> -Arch <x64|x86|arm64>` checks the PE machine type, file and product version, `--version` and `--bgm-report`.
-- `scripts/verify_release.ps1 -Tag v2.0.4` downloads the three Setup files, checks SHA-256, unpacks them with innoextract 1.13, checks README/DISCLOSURE bytes, and runs silent install/uninstall tests for x64 and x86.
-- `scripts/release_refresh.ps1 -RunId <id> -Tag v2.0.4` refreshes the `x64` and `x86` folders, moves the tag, replaces the release Setup files, and runs `verify_release.ps1`. Set `GH_TOKEN` first.
+- `scripts/verify_release.ps1 -Tag v2.0.5` downloads the three Setup files, checks SHA-256, unpacks them with innoextract 1.13, checks README/DISCLOSURE bytes, and runs silent install/uninstall tests for x64 and x86.
+- `scripts/release_refresh.ps1 -RunId <id> -Tag v2.0.5` refreshes the `x64` and `x86` folders, moves the tag, replaces the release Setup files, and runs `verify_release.ps1`. Set `GH_TOKEN` first.
 
 ## License and third-party notices
 

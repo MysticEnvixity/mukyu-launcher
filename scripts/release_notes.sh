@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-TAG="${1:?release tag, e.g. v2.0.4}"
+TAG="${1:?release tag, e.g. v2.0.5}"
 REPO="${2:-MysticEnvixity/mukyu-launcher}"
 BASE="https://github.com/$REPO/releases/download/$TAG"
 

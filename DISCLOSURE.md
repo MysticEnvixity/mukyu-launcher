@@ -10,7 +10,7 @@ All design and project decisions are made by real people.
 
 Starting 21 November 2026, all AI-written code is submitted as a pull request by the AI itself, so it's clear which changes were written by a person and which by AI.
 
-## This fork (Mukyu Launcher 2.0.4 by MysticEnvixity)
+## This fork (Mukyu Launcher 2.0.5 by MysticEnvixity)
 
 This fork was also made with AI tools. Freebuff (an AI coding agent) wrote the fork changes at the request of the repository owner:
 
