@@ -2,7 +2,7 @@ import "fonts/Rubik.ttf";
 import { Theme, Ease, Icons } from "theme.slint";
 import { ControllerApi, ControllerDevice, PadButton, PadHint } from "controller.slint";
 import { Ico, Scrim, MenuItem, WindowInfo, PressFeedback } from "widgets.slint";
-import { GamesPage, GamesApi, GameCardData, GameSettingsApi, GameSettingsDialog, AddGameApi, AddGameDialog, LibraryMode } from "games.slint";
+import { GamesPage, GamesApi, GameCardData, GameSettingsApi, GameSettingsDialog, AddGameApi, AddGameDialog, LibraryMode, LibrarySort, LibraryType } from "games.slint";
 import { MusicPage, MusicApi, TrackRow } from "music.slint";
 import { PrintWorksPage, PrintApi, PrintWorkData } from "printworks.slint";
 import { OneccPage, OneccApi, OneccGame, OneccRow, OneccCell, OneccSuggestion, OneccPinned, OneccExportDialog, ExportApi, ExportGame } from "onecc.slint";
@@ -13,7 +13,7 @@ import { MessageDialog, DownloadDialog, DialogApi, DownloadApi, DialogButton } f
 import { ReaderWindow } from "reader.slint";
 import { UpdateDialog, UpdateApi, ChangelogDialog, ChangelogApi } from "update.slint";
 
-export { Theme, ControllerApi, ControllerDevice, GamesApi, GameCardData, GameSettingsApi, AddGameApi, LibraryMode, MusicApi, TrackRow, MenuItem, PrintApi, PrintWorkData, OneccApi, OneccGame, OneccRow, OneccCell, OneccSuggestion, OneccPinned, ExportApi, ExportGame, StatsApi, StatTerm, StatGame, SettingsApi, DialogApi, DownloadApi, DialogButton, ReaderWindow, UpdateApi, ChangelogApi, WindowInfo }
+export { Theme, ControllerApi, ControllerDevice, GamesApi, GameCardData, GameSettingsApi, AddGameApi, LibraryMode, LibrarySort, LibraryType, MusicApi, TrackRow, MenuItem, PrintApi, PrintWorkData, OneccApi, OneccGame, OneccRow, OneccCell, OneccSuggestion, OneccPinned, ExportApi, ExportGame, StatsApi, StatTerm, StatGame, SettingsApi, DialogApi, DownloadApi, DialogButton, ReaderWindow, UpdateApi, ChangelogApi, WindowInfo }
 
 export global AppApi {
     in-out property <int> tab: 0;
@@ -304,7 +304,9 @@ export component AppWindow inherits Window {
     controller-settings => { if AppApi.tab == 0 { root.press-control(ControllerPress.game-settings); } }
     controller-app-settings => { root.press-control(ControllerPress.app-settings); }
     controller-favorite => {
-        if AppApi.tab == 1 && !root.any-overlay && !root.other-overlay && !WindowInfo.menu-open && !action-press.pressed
+        if AppApi.tab == 0 && !root.any-overlay && !root.other-overlay && !WindowInfo.menu-open && !action-press.pressed {
+            games.controller-favorite();
+        } else if AppApi.tab == 1 && !root.any-overlay && !root.other-overlay && !WindowInfo.menu-open && !action-press.pressed
             && music.prepare-favorite() {
             root.press-control(ControllerPress.favorite);
         }
@@ -402,6 +404,7 @@ export component AppWindow inherits Window {
                     if e.text == "4" { root.switch-tab(3); return accept; }
                     if e.text == "5" { root.switch-tab(4); return accept; }
                     if e.text == "f" && AppApi.tab == 0 { games.focus-search(); return accept; }
+                    if e.text == "d" && AppApi.tab == 0 { games.controller-favorite(); return accept; }
                 }
             }
             reject

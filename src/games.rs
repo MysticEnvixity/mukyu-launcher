@@ -61,6 +61,51 @@ pub fn is_pc98(key: &str) -> bool {
     matches!(key, "th1" | "th2" | "th3" | "th4" | "th5")
 }
 
+/// Groups used by the Game Library type filter, sort and headings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameCategory {
+    Mainline,
+    Fighting,
+    Spinoff,
+    #[serde(other)]
+    Fangame,
+}
+
+impl GameCategory {
+    pub fn label(self) -> &'static str {
+        match self {
+            GameCategory::Mainline => "Mainline",
+            GameCategory::Fighting => "Fighting",
+            GameCategory::Spinoff => "Spinoff",
+            GameCategory::Fangame => "Fangame",
+        }
+    }
+
+    pub fn index(self) -> i32 {
+        self as i32
+    }
+
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            1 => GameCategory::Fighting,
+            2 => GameCategory::Spinoff,
+            3 => GameCategory::Fangame,
+            _ => GameCategory::Mainline,
+        }
+    }
+}
+
+/// Game type of a built-in game. Custom games use their saved type.
+pub fn category(key: &str) -> GameCategory {
+    match key {
+        "th7.5" | "th10.5" | "th12.3" | "th13.5" | "th14.5" | "th15.5" | "th17.5" => GameCategory::Fighting,
+        "th9.5" | "th12.5" | "th12.8" | "th14.3" | "th16.5" | "th18.5" => GameCategory::Spinoff,
+        k if k.starts_with("custom-") => GameCategory::Fangame,
+        _ => GameCategory::Mainline,
+    }
+}
+
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct GameEntry {
@@ -262,6 +307,13 @@ pub struct CustomGame {
     /// File name inside `custom_covers_dir()`.
     #[serde(default)]
     pub cover: String,
+    /// Game type chosen by the player. Old entries default to Fangame.
+    #[serde(default = "default_custom_category")]
+    pub category: GameCategory,
+}
+
+fn default_custom_category() -> GameCategory {
+    GameCategory::Fangame
 }
 
 pub fn custom_games_file() -> PathBuf {
@@ -847,11 +899,48 @@ mod tests {
     fn custom_game_keys_and_covers_have_a_fixed_shape() {
         assert_eq!(custom_game_key("abc123"), "custom-abc123");
         assert!(custom_cover_path("abc.png").ends_with("custom_covers/abc.png") || custom_cover_path("abc.png").ends_with("custom_covers\\abc.png"));
-        let game = CustomGame { id: "abc123".into(), title: "New Classic".into(), cover: "abc123.png".into() };
+        let game = CustomGame {
+            id: "abc123".into(),
+            title: "New Classic".into(),
+            cover: "abc123.png".into(),
+            category: GameCategory::Spinoff,
+        };
         let text = serde_json::to_string(&game).unwrap();
         assert_eq!(serde_json::from_str::<CustomGame>(&text).unwrap(), game);
         let old = serde_json::from_str::<CustomGame>(r#"{"id":"x","title":"Old"}"#).unwrap();
         assert_eq!(old.cover, "");
+        assert_eq!(old.category, GameCategory::Fangame);
+        let bad = serde_json::from_str::<CustomGame>(r#"{"id":"x","title":"Old","category":"other"}"#).unwrap();
+        assert_eq!(bad.category, GameCategory::Fangame);
+    }
+
+    #[test]
+    fn game_categories_match_the_library_groups() {
+        use GameCategory::*;
+        for key in ["th1", "th5", "th6", "th9", "th19", "th20"] {
+            assert_eq!(category(key), Mainline, "{key}");
+        }
+        for key in ["th7.5", "th10.5", "th12.3", "th13.5", "th14.5", "th15.5", "th17.5"] {
+            assert_eq!(category(key), Fighting, "{key}");
+        }
+        for key in ["th9.5", "th12.5", "th12.8", "th14.3", "th16.5", "th18.5"] {
+            assert_eq!(category(key), Spinoff, "{key}");
+        }
+        assert_eq!(category("th6nc"), Mainline);
+        assert_eq!(category("custom-abc123"), Fangame);
+        for (index, expected) in [(0, Mainline), (1, Fighting), (2, Spinoff), (3, Fangame)] {
+            assert_eq!(GameCategory::from_index(index), expected);
+            assert_eq!(expected.index(), index);
+        }
+        assert_eq!(Mainline.label(), "Mainline");
+        assert_eq!(Fighting.label(), "Fighting");
+        assert_eq!(Spinoff.label(), "Spinoff");
+        assert_eq!(Fangame.label(), "Fangame");
+        let mut counts = [0; 4];
+        for game in GAMES {
+            counts[category(game.key) as usize] += 1;
+        }
+        assert_eq!(counts, [21, 7, 6, 0]);
     }
 
     #[cfg(target_os = "linux")]

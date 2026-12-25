@@ -282,6 +282,49 @@ fn setup_settings(c: &Rc<Ctx>) {
         settings.hide_library_view_button = hidden;
         settings.save();
     });
+    s.set_show_clear_badges(c.theme.borrow().show_clear_badges);
+    s.on_set_show_clear_badges(|on| {
+        let c = ctx();
+        c.app.global::<SettingsApi>().set_show_clear_badges(on);
+        let mut settings = c.theme.borrow_mut();
+        settings.show_clear_badges = on;
+        settings.save();
+    });
+    s.set_show_group_headings(c.theme.borrow().show_group_headings);
+    s.on_set_show_group_headings(|on| {
+        let c = ctx();
+        c.app.global::<SettingsApi>().set_show_group_headings(on);
+        {
+            let mut settings = c.theme.borrow_mut();
+            settings.show_group_headings = on;
+            settings.save();
+        }
+        games_ui::rebuild_cards(&c);
+    });
+    s.set_show_game_type_labels(c.theme.borrow().show_game_type_labels);
+    s.on_set_show_game_type_labels(|on| {
+        let c = ctx();
+        c.app.global::<SettingsApi>().set_show_game_type_labels(on);
+        let mut settings = c.theme.borrow_mut();
+        settings.show_game_type_labels = on;
+        settings.save();
+    });
+    s.set_show_last_played(c.theme.borrow().show_last_played);
+    s.on_set_show_last_played(|on| {
+        let c = ctx();
+        c.app.global::<SettingsApi>().set_show_last_played(on);
+        let mut settings = c.theme.borrow_mut();
+        settings.show_last_played = on;
+        settings.save();
+    });
+    s.set_confirm_stop_game(c.theme.borrow().confirm_stop_game);
+    s.on_set_confirm_stop_game(|on| {
+        let c = ctx();
+        c.app.global::<SettingsApi>().set_confirm_stop_game(on);
+        let mut settings = c.theme.borrow_mut();
+        settings.confirm_stop_game = on;
+        settings.save();
+    });
     // thprac auto-inject: the user picks thprac.exe once in General settings.
     let thprac_shown = crate::thprac::configured()
         .map(|p| p.display().to_string())
@@ -309,6 +352,14 @@ fn setup_settings(c: &Rc<Ctx>) {
         c.app.global::<SettingsApi>().set_close_after_thprac(close);
         let mut settings = c.theme.borrow_mut();
         settings.close_after_thprac = close;
+        settings.save();
+    });
+    s.set_thprac_error_in_launcher(c.theme.borrow().thprac_error_in_launcher);
+    s.on_set_thprac_error_in_launcher(|in_launcher| {
+        let c = ctx();
+        c.app.global::<SettingsApi>().set_thprac_error_in_launcher(in_launcher);
+        let mut settings = c.theme.borrow_mut();
+        settings.thprac_error_in_launcher = in_launcher;
         settings.save();
     });
     s.set_opengl(c.theme.borrow().renderer == Renderer::Opengl);

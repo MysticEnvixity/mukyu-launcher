@@ -1,4 +1,5 @@
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,44 @@ pub enum Renderer {
     Software,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibrarySort {
+    Category,
+    Favorites,
+    Recent,
+    // Keep the fallback last: serde requires `other` on the last variant.
+    #[default]
+    #[serde(other)]
+    Release,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryTypeFilter {
+    Mainline,
+    Fighting,
+    Spinoff,
+    Fangame,
+    // Keep the fallback last: serde requires `other` on the last variant.
+    #[default]
+    #[serde(other)]
+    All,
+}
+
+impl LibraryTypeFilter {
+    pub fn matches(self, category: crate::games::GameCategory) -> bool {
+        use crate::games::GameCategory;
+        match self {
+            LibraryTypeFilter::All => true,
+            LibraryTypeFilter::Mainline => category == GameCategory::Mainline,
+            LibraryTypeFilter::Fighting => category == GameCategory::Fighting,
+            LibraryTypeFilter::Spinoff => category == GameCategory::Spinoff,
+            LibraryTypeFilter::Fangame => category == GameCategory::Fangame,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ThemeSettings {
     #[serde(default = "default_mode")]
@@ -39,7 +78,33 @@ pub struct ThemeSettings {
     #[serde(default)]
     pub library_view: LibraryView,
     #[serde(default)]
+    pub library_sort: LibrarySort,
+    #[serde(default)]
+    pub library_type_filter: LibraryTypeFilter,
+    #[serde(default)]
+    pub library_only_installed: bool,
+    #[serde(default)]
+    pub library_favorites_only: bool,
+    #[serde(default)]
+    pub library_not_played_only: bool,
+    #[serde(default)]
+    pub library_hide_completed: bool,
+    #[serde(default)]
+    pub favorites: Vec<String>,
+    #[serde(default)]
+    pub last_played: BTreeMap<String, i64>,
+    #[serde(default)]
     pub hide_library_view_button: bool,
+    #[serde(default = "default_true")]
+    pub show_clear_badges: bool,
+    #[serde(default = "default_true")]
+    pub show_group_headings: bool,
+    #[serde(default = "default_true")]
+    pub show_game_type_labels: bool,
+    #[serde(default = "default_true")]
+    pub show_last_played: bool,
+    #[serde(default)]
+    pub confirm_stop_game: bool,
     #[serde(default)]
     pub show_hidden_games: bool,
     #[serde(default)]
@@ -50,6 +115,8 @@ pub struct ThemeSettings {
     pub auto_inject_thprac: bool,
     #[serde(default)]
     pub close_after_thprac: bool,
+    #[serde(default)]
+    pub thprac_error_in_launcher: bool,
     #[serde(default = "default_controller_ui")]
     pub controller_ui: i32,
     #[serde(default)]
@@ -76,12 +143,26 @@ impl Default for ThemeSettings {
             accent_color: default_accent(),
             system_title_bar: false,
             library_view: LibraryView::default(),
+            library_sort: LibrarySort::Release,
+            library_type_filter: LibraryTypeFilter::All,
+            library_only_installed: false,
+            library_favorites_only: false,
+            library_not_played_only: false,
+            library_hide_completed: false,
+            favorites: Vec::new(),
+            last_played: BTreeMap::new(),
             hide_library_view_button: false,
+            show_clear_badges: true,
+            show_group_headings: true,
+            show_game_type_labels: true,
+            show_last_played: true,
+            confirm_stop_game: false,
             show_hidden_games: false,
             hidden_games: Vec::new(),
             renderer: Renderer::default(),
             auto_inject_thprac: true,
             close_after_thprac: false,
+            thprac_error_in_launcher: false,
             controller_ui: default_controller_ui(),
             controller_layout: 0,
         }
@@ -115,6 +196,20 @@ impl ThemeSettings {
                 .unwrap_or(usize::MAX)
         });
         s.hidden_games.dedup();
+        let known = |key: &str| {
+            crate::games::GAMES.iter().any(|g| g.key == key) || custom_keys.iter().any(|k| k == key)
+        };
+        let order = |key: &str| {
+            crate::games::GAMES
+                .iter()
+                .position(|g| g.key == key)
+                .or_else(|| custom_keys.iter().position(|k| k == key).map(|p| crate::games::GAMES.len() + p))
+                .unwrap_or(usize::MAX)
+        };
+        s.favorites.retain(|key| known(key));
+        s.favorites.sort_by_key(|key| order(key));
+        s.favorites.dedup();
+        s.last_played.retain(|key, _| known(key));
         s.accent_color = normalize_hex(&s.accent_color).unwrap_or_else(default_accent);
         s
     }

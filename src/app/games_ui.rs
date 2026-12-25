@@ -13,7 +13,7 @@ use crate::games::{self, CustomGame, GameConfig, GameEntry, LaunchError, GAMES};
 use crate::onecc;
 use crate::platform::{self, GameProcess};
 use crate::theme::LibraryView;
-use crate::{AddGameApi, GameCardData, GameSettingsApi, GamesApi, LibraryMode, Theme};
+use crate::{AddGameApi, GameCardData, GameSettingsApi, GamesApi, LibraryMode, LibrarySort, LibraryType, Theme};
 
 const COVER_FILTER: &[&str] = &["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif"];
 
@@ -35,6 +35,7 @@ struct CardInfo {
     cover: Option<PathBuf>,
     /// `Some(id)` for custom games, `None` for built-in games.
     custom_id: Option<String>,
+    category: games::GameCategory,
 }
 
 #[derive(Default)]
@@ -61,6 +62,8 @@ pub struct GamesState {
     last_random: Option<String>,
     covers_loaded: bool,
     grid_scale: f32,
+    /// Grid column count reported by the library view, used for layout metadata.
+    grid_cols: usize,
 }
 
 fn build_infos(custom: &[CustomGame]) -> Vec<CardInfo> {
@@ -71,6 +74,7 @@ fn build_infos(custom: &[CustomGame]) -> Vec<CardInfo> {
             title: g.title.to_string(),
             cover: Some(crate::paths::cover_path(g.cover)),
             custom_id: None,
+            category: games::category(g.key),
         })
         .collect();
     for g in custom {
@@ -80,6 +84,7 @@ fn build_infos(custom: &[CustomGame]) -> Vec<CardInfo> {
             title: g.title.clone(),
             cover,
             custom_id: Some(g.id.clone()),
+            category: g.category,
         });
     }
     infos
@@ -117,6 +122,14 @@ fn make_row(info: &CardInfo, config: &GameConfig, tracker: &onecc::OneccSave, ic
         hidden: false,
         clears,
         clear_total,
+        category: info.category.index(),
+        favorite: false,
+        last_played: "Never".into(),
+        group_label: "".into(),
+        group_level: 0,
+        headers_before: 0,
+        grid_row: 0,
+        grid_col: 0,
     }
 }
 
@@ -350,6 +363,7 @@ pub fn refresh_clears(c: &Ctx) {
     let tracker = onecc::OneccSave::load();
     let Some(all) = c.games.borrow().all.clone() else { return };
     let infos = c.games.borrow().infos.clone();
+    let mut changed = false;
     for (i, g) in infos.iter().enumerate() {
         let (clears, clear_total) = if g.custom_id.is_some() { (0, 0) } else { clears_for(&tracker, &g.key) };
         let Some(row) = all.row_data(i) else { continue };
@@ -358,51 +372,169 @@ pub fn refresh_clears(c: &Ctx) {
                 row.clears = clears;
                 row.clear_total = clear_total;
             });
-            publish_card(c, i);
+            changed = true;
         }
+    }
+    if changed {
+        rebuild_cards(c);
     }
 }
 
 /// Copies a freshly updated full-list row into the visible list, if that game
-/// is currently shown.
+/// is currently shown. Grid layout fields stay on the visible copy.
 fn publish_card(c: &Ctx, game: usize) {
     let state = c.games.borrow();
     let Some(pos) = state.visible.iter().position(|&g| g == game) else { return };
     let (Some(all), Some(cards)) = (state.all.as_ref(), state.cards.as_ref()) else { return };
-    if let Some(row) = all.row_data(game) {
+    if let Some(mut row) = all.row_data(game) {
+        if let Some(prev) = cards.row_data(pos) {
+            row.group_label = prev.group_label;
+            row.group_level = prev.group_level;
+            row.headers_before = prev.headers_before;
+            row.grid_row = prev.grid_row;
+            row.grid_col = prev.grid_col;
+        }
         cards.set_row_data(pos, row);
     }
 }
 
-/// Rebuilds the exposed card list from the current hidden-game settings and
-/// the library search text.
-fn rebuild_cards(c: &Ctx) {
-    let (hidden, show) = {
+fn is_favorite(keys: &[String], key: &str) -> bool {
+    keys.iter().any(|k| k == key)
+}
+
+/// Fills the grid position and category heading fields on the shown cards.
+/// `headings` is true for the Game type sort, where each type starts a new
+/// row and gets a heading.
+fn apply_layout(matched: &mut [(usize, GameCardData)], cols: usize, headings: bool) -> (i32, i32) {
+    let cols = cols.max(1);
+    if headings {
+        let mut index = 0usize;
+        let mut group = 0i32;
+        let mut row_cursor = 0usize;
+        while index < matched.len() {
+            let category = matched[index].1.category;
+            let start = index;
+            while index < matched.len() && matched[index].1.category == category {
+                index += 1;
+            }
+            let count = index - start;
+            group += 1;
+            let label = games::GameCategory::from_index(category).label();
+            for local in 0..count {
+                let row = &mut matched[start + local].1;
+                row.group_label = if local == 0 { label.into() } else { "".into() };
+                row.group_level = group;
+                row.headers_before = group;
+                row.grid_row = (row_cursor + local / cols) as i32;
+                row.grid_col = (local % cols) as i32;
+            }
+            row_cursor += (count + cols - 1) / cols;
+        }
+        (row_cursor as i32, group)
+    } else {
+        for (i, (_, row)) in matched.iter_mut().enumerate() {
+            row.group_label = "".into();
+            row.group_level = 0;
+            row.headers_before = 0;
+            row.grid_row = (i / cols) as i32;
+            row.grid_col = (i % cols) as i32;
+        }
+        (((matched.len() + cols - 1) / cols) as i32, 0)
+    }
+}
+
+/// Rebuilds the exposed card list from the library search, filters, hidden
+/// games, favorites, sort choice and layout columns.
+pub(super) fn rebuild_cards(c: &Ctx) {
+    let (
+        hidden,
+        show,
+        sort,
+        type_filter,
+        only_installed,
+        favorites_only,
+        not_played_only,
+        hide_completed,
+        show_headings,
+        favorites,
+        last_played,
+    ) = {
         let theme = c.theme.borrow();
-        (theme.hidden_games.clone(), theme.show_hidden_games)
+        (
+            theme.hidden_games.clone(),
+            theme.show_hidden_games,
+            theme.library_sort,
+            theme.library_type_filter,
+            theme.library_only_installed,
+            theme.library_favorites_only,
+            theme.library_not_played_only,
+            theme.library_hide_completed,
+            theme.show_group_headings,
+            theme.favorites.clone(),
+            theme.last_played.clone(),
+        )
     };
     let query = c.games.borrow().query.clone();
-    let (exposed, visible) = {
+    let cols = c.games.borrow().grid_cols.max(1);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (exposed, visible, layout_rows, layout_groups) = {
         let state = c.games.borrow();
         let Some(all) = state.all.as_ref() else { return };
-        let mut visible = Vec::new();
-        let mut rows = Vec::new();
+        let mut matched: Vec<(usize, GameCardData)> = Vec::new();
         for i in 0..all.row_count() {
             let Some(mut row) = all.row_data(i) else { continue };
             let hidden_row = is_hidden(&hidden, &row.key);
-            if row.hidden != hidden_row {
+            let favorite_row = is_favorite(&favorites, &row.key);
+            let played_at = last_played.get(row.key.as_str()).copied();
+            let played_row = played_at.map_or_else(|| "Never".to_string(), |t| format_last_played(now, t));
+            let completed_row = row.clear_total > 0 && row.clears >= row.clear_total;
+            let category_row = state.infos.get(i).map_or(row.category, |info| info.category.index());
+            let changed = row.hidden != hidden_row
+                || row.favorite != favorite_row
+                || row.category != category_row
+                || row.last_played.to_string() != played_row;
+            if changed {
                 row.hidden = hidden_row;
+                row.favorite = favorite_row;
+                row.category = category_row;
+                row.last_played = played_row.into();
                 all.set_row_data(i, row.clone());
             }
-            let matches = query.is_empty()
+            let matches = (query.is_empty()
                 || row.title.to_lowercase().contains(&query)
-                || row.key.to_lowercase().contains(&query);
+                || row.key.to_lowercase().contains(&query))
+                && type_filter.matches(games::GameCategory::from_index(row.category))
+                && (!only_installed || row.has_exe)
+                && (!favorites_only || favorite_row)
+                && (!not_played_only || played_at.is_none())
+                && (!hide_completed || !completed_row);
             if (show || !hidden_row) && matches {
-                visible.push(i);
-                rows.push(row);
+                matched.push((i, row));
             }
         }
-        (ModelRc::new(VecModel::from(rows)), visible)
+        match sort {
+            crate::theme::LibrarySort::Release => {}
+            crate::theme::LibrarySort::Category => matched.sort_by_key(|(i, row)| (row.category, *i)),
+            crate::theme::LibrarySort::Favorites => matched.sort_by_key(|(i, row)| (!row.favorite, *i)),
+            crate::theme::LibrarySort::Recent => matched.sort_by(|(ia, ra), (ib, rb)| {
+                let ta = last_played.get(ra.key.as_str()).copied();
+                let tb = last_played.get(rb.key.as_str()).copied();
+                match (ta, tb) {
+                    (Some(a), Some(b)) => b.cmp(&a).then(ia.cmp(ib)),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => ia.cmp(ib),
+                }
+            }),
+        }
+        let headings = sort == crate::theme::LibrarySort::Category && show_headings;
+        let (layout_rows, layout_groups) = apply_layout(&mut matched, cols, headings);
+        let visible = matched.iter().map(|(i, _)| *i).collect();
+        let rows: Vec<GameCardData> = matched.into_iter().map(|(_, row)| row).collect();
+        (ModelRc::new(VecModel::from(rows)), visible, layout_rows, layout_groups)
     };
     {
         let mut state = c.games.borrow_mut();
@@ -413,8 +545,106 @@ fn rebuild_cards(c: &Ctx) {
     api.set_cards(exposed);
     api.set_show_hidden(show);
     api.set_hidden_count(hidden.len() as i32);
+    api.set_layout_rows(layout_rows);
+    api.set_layout_groups(layout_groups);
     api.set_cards_generation(api.get_cards_generation() + 1);
     refresh_any_unset(c);
+}
+
+/// Short text for the last launch time shown in game details.
+fn format_last_played(now: i64, then: i64) -> String {
+    let diff = (now - then).max(0);
+    if diff < 60 {
+        "Just now".into()
+    } else if diff < 3600 {
+        format!("{} min ago", diff / 60)
+    } else if diff < 86400 {
+        format!("{} h ago", diff / 3600)
+    } else if diff < 86400 * 7 {
+        let days = diff / 86400;
+        if days == 1 { "1 day ago".into() } else { format!("{days} days ago") }
+    } else {
+        chrono::DateTime::from_timestamp(then, 0)
+            .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| format!("{} days ago", diff / 86400))
+    }
+}
+
+/// Moves the grid selection by one step. Groups with headings start on new
+/// rows, so arrow keys follow the visible grid position, not the flat index.
+fn navigate_grid(c: &Ctx, current: i32, dx: i32, dy: i32) -> i32 {
+    let Some(cards) = c.games.borrow().cards.clone() else { return current };
+    let count = cards.row_count();
+    if count == 0 {
+        return current;
+    }
+    let current = current.clamp(0, count as i32 - 1) as usize;
+    let Some(cur) = cards.row_data(current) else { return current as i32 };
+    if dx != 0 {
+        let target = cur.grid_col + dx;
+        let mut best: Option<(usize, i32)> = None;
+        for i in 0..count {
+            let Some(card) = cards.row_data(i) else { continue };
+            if card.grid_row != cur.grid_row {
+                continue;
+            }
+            if card.grid_col == target {
+                return i as i32;
+            }
+            let distance = (card.grid_col - target).abs();
+            if best.map_or(true, |(_, d)| distance < d) {
+                best = Some((i, distance));
+            }
+        }
+        return best.map_or(current as i32, |(i, _)| i as i32);
+    }
+    if dy != 0 {
+        let target = cur.grid_row + dy;
+        let mut best: Option<(usize, i32)> = None;
+        for i in 0..count {
+            let Some(card) = cards.row_data(i) else { continue };
+            if card.grid_row != target {
+                continue;
+            }
+            if card.grid_col == cur.grid_col {
+                return i as i32;
+            }
+            let score = if card.grid_col < cur.grid_col { cur.grid_col - card.grid_col } else { 1000 + card.grid_col };
+            if best.map_or(true, |(_, s)| score < s) {
+                best = Some((i, score));
+            }
+        }
+        return best.map_or(current as i32, |(i, _)| i as i32);
+    }
+    current as i32
+}
+
+/// Adds or removes a game from favorites, updates its card and rebuilds the
+/// library order. Returns the new favorite state.
+fn toggle_favorite_key(c: &Rc<Ctx>, key: &str) -> bool {
+    let favorite = {
+        let mut theme = c.theme.borrow_mut();
+        let pos = theme.favorites.iter().position(|k| k == key);
+        let favorite = pos.is_none();
+        if let Some(pos) = pos {
+            theme.favorites.remove(pos);
+        } else {
+            theme.favorites.push(key.to_string());
+        }
+        theme.save();
+        favorite
+    };
+    if let Some(all) = c.games.borrow().all.clone() {
+        if let Some(i) = index_of(c, key) {
+            super::update_row(&all, i, |row| row.favorite = favorite);
+        }
+    }
+    rebuild_cards(c);
+    let games = c.app.global::<GamesApi>();
+    if games.get_settings_open() && games.get_settings_key() == slint::SharedString::from(key) {
+        c.app.global::<GameSettingsApi>().set_favorite(favorite);
+    }
+    favorite
 }
 
 fn index_of(c: &Ctx, key: &str) -> Option<usize> {
@@ -496,6 +726,7 @@ pub fn setup(c: &Rc<Ctx>) {
         g.custom = custom;
     }
     let api = c.app.global::<GamesApi>();
+    c.games.borrow_mut().grid_cols = api.get_grid_columns().max(1) as usize;
     api.set_initial_library_mode(match c.theme.borrow().library_view {
         LibraryView::Grid => LibraryMode::Grid,
         LibraryView::Split => LibraryMode::Split,
@@ -515,6 +746,117 @@ pub fn setup(c: &Rc<Ctx>) {
         load_covers(&c);
         fill_grays(&c);
     });
+    api.set_sort(match c.theme.borrow().library_sort {
+        crate::theme::LibrarySort::Release => LibrarySort::Release,
+        crate::theme::LibrarySort::Category => LibrarySort::Category,
+        crate::theme::LibrarySort::Favorites => LibrarySort::Favorites,
+        crate::theme::LibrarySort::Recent => LibrarySort::Recent,
+    });
+    api.on_sort_changed(|sort| {
+        let c = ctx();
+        {
+            let mut settings = c.theme.borrow_mut();
+            settings.library_sort = match sort {
+                LibrarySort::Release => crate::theme::LibrarySort::Release,
+                LibrarySort::Category => crate::theme::LibrarySort::Category,
+                LibrarySort::Favorites => crate::theme::LibrarySort::Favorites,
+                LibrarySort::Recent => crate::theme::LibrarySort::Recent,
+            };
+            settings.save();
+        }
+        rebuild_cards(&c);
+    });
+    api.set_type_filter(match c.theme.borrow().library_type_filter {
+        crate::theme::LibraryTypeFilter::All => LibraryType::All,
+        crate::theme::LibraryTypeFilter::Mainline => LibraryType::Mainline,
+        crate::theme::LibraryTypeFilter::Fighting => LibraryType::Fighting,
+        crate::theme::LibraryTypeFilter::Spinoff => LibraryType::Spinoff,
+        crate::theme::LibraryTypeFilter::Fangame => LibraryType::Fangame,
+    });
+    api.set_only_installed(c.theme.borrow().library_only_installed);
+    api.set_favorites_only(c.theme.borrow().library_favorites_only);
+    api.set_not_played_only(c.theme.borrow().library_not_played_only);
+    api.set_hide_completed(c.theme.borrow().library_hide_completed);
+    api.on_type_filter_changed(|filter| {
+        let c = ctx();
+        c.app.global::<GamesApi>().set_type_filter(filter);
+        {
+            let mut settings = c.theme.borrow_mut();
+            settings.library_type_filter = match filter {
+                LibraryType::All => crate::theme::LibraryTypeFilter::All,
+                LibraryType::Mainline => crate::theme::LibraryTypeFilter::Mainline,
+                LibraryType::Fighting => crate::theme::LibraryTypeFilter::Fighting,
+                LibraryType::Spinoff => crate::theme::LibraryTypeFilter::Spinoff,
+                LibraryType::Fangame => crate::theme::LibraryTypeFilter::Fangame,
+            };
+            settings.save();
+        }
+        rebuild_cards(&c);
+    });
+    api.on_toggle_only_installed(|| {
+        let c = ctx();
+        let on = {
+            let mut settings = c.theme.borrow_mut();
+            settings.library_only_installed = !settings.library_only_installed;
+            settings.save();
+            settings.library_only_installed
+        };
+        c.app.global::<GamesApi>().set_only_installed(on);
+        rebuild_cards(&c);
+    });
+    api.on_toggle_favorites_only(|| {
+        let c = ctx();
+        let on = {
+            let mut settings = c.theme.borrow_mut();
+            settings.library_favorites_only = !settings.library_favorites_only;
+            settings.save();
+            settings.library_favorites_only
+        };
+        c.app.global::<GamesApi>().set_favorites_only(on);
+        rebuild_cards(&c);
+    });
+    api.on_toggle_not_played_only(|| {
+        let c = ctx();
+        let on = {
+            let mut settings = c.theme.borrow_mut();
+            settings.library_not_played_only = !settings.library_not_played_only;
+            settings.save();
+            settings.library_not_played_only
+        };
+        c.app.global::<GamesApi>().set_not_played_only(on);
+        rebuild_cards(&c);
+    });
+    api.on_toggle_hide_completed(|| {
+        let c = ctx();
+        let on = {
+            let mut settings = c.theme.borrow_mut();
+            settings.library_hide_completed = !settings.library_hide_completed;
+            settings.save();
+            settings.library_hide_completed
+        };
+        c.app.global::<GamesApi>().set_hide_completed(on);
+        rebuild_cards(&c);
+    });
+    api.on_grid_columns_changed(|cols| {
+        let c = ctx();
+        let cols = cols.max(1) as usize;
+        let changed = {
+            let mut g = c.games.borrow_mut();
+            let old = g.grid_cols;
+            g.grid_cols = cols;
+            old != cols
+        };
+        if changed {
+            rebuild_cards(&c);
+        }
+    });
+    api.on_toggle_favorite(|i| {
+        let c = ctx();
+        let Some(g) = game_index(&c, i.max(0) as usize) else { return };
+        let Some(info) = card_info(&c, g) else { return };
+        toggle_favorite_key(&c, &info.key);
+    });
+    api.on_navigate_grid(|current, dx, dy| navigate_grid(&ctx(), current, dx, dy));
     let settings = c.app.global::<GameSettingsApi>();
     settings.set_windows(cfg!(windows));
     if cfg!(target_os = "linux") && !games::NO_GE_PROTON {
@@ -625,8 +967,7 @@ pub fn setup(c: &Rc<Ctx>) {
             r.has_exe = false;
             ensure_gray(&c, r);
         });
-        publish_card(&c, i as usize);
-        refresh_any_unset(&c);
+        rebuild_cards(&c);
         let settings = c.app.global::<GameSettingsApi>();
         settings.set_exe_set(false);
         settings.set_exe_exists(false);
@@ -671,6 +1012,40 @@ pub fn setup(c: &Rc<Ctx>) {
         }
         c.app.global::<GameSettingsApi>().set_hidden(hidden);
     });
+    settings.on_toggle_favorite(|| {
+        let c = ctx();
+        let i = c.app.global::<GamesApi>().get_settings_index();
+        if i < 0 {
+            return;
+        }
+        let Some(info) = card_info(&c, i as usize) else { return };
+        toggle_favorite_key(&c, &info.key);
+    });
+    settings.on_set_category(|value| {
+        let c = ctx();
+        let i = c.app.global::<GamesApi>().get_settings_index();
+        if i < 0 {
+            return;
+        }
+        let Some(info) = card_info(&c, i as usize) else { return };
+        let Some(id) = info.custom_id.clone() else { return };
+        let category = games::GameCategory::from_index(value);
+        {
+            let mut g = c.games.borrow_mut();
+            if let Some(custom) = g.custom.iter_mut().find(|game| game.id == id) {
+                custom.category = category;
+            }
+            if let Some(entry) = g.infos.get_mut(i as usize) {
+                entry.category = category;
+            }
+            games::save_custom_games(&g.custom);
+        }
+        if let Some(all) = c.games.borrow().all.clone() {
+            super::update_row(&all, i as usize, |row| row.category = category.index());
+        }
+        rebuild_cards(&c);
+        c.app.global::<GameSettingsApi>().set_category(category.index());
+    });
     settings.on_open_folder(|| open_game_folder(&ctx()));
     settings.on_random_shot(|| random_shot_for_settings(&ctx()));
     settings.on_change_cover(|| change_custom_cover(&ctx()));
@@ -682,7 +1057,33 @@ pub fn setup(c: &Rc<Ctx>) {
     add.on_choose_exe(|| choose_add_exe(&ctx()));
     add.on_submit(|| submit_add_game(&ctx()));
     add.on_cancel(|| cancel_add_game(&ctx()));
-    api.on_stop_game(|| stop_game(&ctx()));
+    api.on_stop_game(|| {
+        let c = ctx();
+        let confirm = c.theme.borrow().confirm_stop_game;
+        if confirm && running_alive(&c) {
+            let title = c
+                .games
+                .borrow()
+                .running
+                .as_ref()
+                .map(|r| r.title.clone())
+                .unwrap_or_else(|| "the game".into());
+            let c2 = c.clone();
+            c.dialog(
+                &format!("Stop {title}?"),
+                "The running game will close.",
+                &[("Stop game", ACCENT), ("Cancel", NEUTRAL)],
+                1,
+                Some(Box::new(move |choice| {
+                    if choice == 0 {
+                        stop_game(&c2);
+                    }
+                })),
+            );
+        } else {
+            stop_game(&c);
+        }
+    });
 }
 
 fn picker_unavailable_text() -> &'static str {
@@ -733,6 +1134,8 @@ fn open_settings(c: &Rc<Ctx>, i: usize) {
     api.set_exe_set(entry.exe.as_deref().map_or(false, |e| !e.is_empty()));
     api.set_exe_exists(entry.exe_exists());
     api.set_hidden(c.theme.borrow().hidden_games.iter().any(|k| k == &info.key));
+    api.set_favorite(is_favorite(&c.theme.borrow().favorites, &info.key));
+    api.set_category(info.category.index());
     list.set_settings_key(info.key.clone().into());
     api.set_launch_options(entry.launch_options.clone().into());
     api.set_dosbox_status(
@@ -917,20 +1320,20 @@ fn exe_picked(c: &Rc<Ctx>, i: usize, path: PathBuf) {
         }
     }
     super::update_row(&all_cards(c), i, |r| r.has_exe = true);
-    publish_card(c, i);
+    rebuild_cards(c);
     let list = c.app.global::<GamesApi>();
     if list.get_settings_open() && list.get_settings_index() == i as i32 {
         let settings = c.app.global::<GameSettingsApi>();
         settings.set_exe_set(true);
         settings.set_exe_exists(true);
     }
-    refresh_any_unset(c);
     super::music_ui::config_changed(c);
 }
 
 fn open_add_game(c: &Rc<Ctx>) {
     let api = c.app.global::<AddGameApi>();
     api.set_name("".into());
+    api.set_category(games::GameCategory::Fangame.index());
     api.set_exe("".into());
     api.set_cover_path("".into());
     api.set_cover_preview(Image::default());
@@ -1045,16 +1448,18 @@ fn submit_add_game(c: &Rc<Ctx>) {
         api.set_error("Could not save the cover image.".into());
         return;
     }
+    let category = games::GameCategory::from_index(api.get_category());
     let key = games::custom_game_key(&id);
     let info = CardInfo {
         key: key.clone(),
         title: name.clone(),
         cover: Some(dest.clone()),
         custom_id: Some(id.clone()),
+        category,
     };
     let (index, config) = {
         let mut g = c.games.borrow_mut();
-        g.custom.push(CustomGame { id: id.clone(), title: name.clone(), cover: file_name });
+        g.custom.push(CustomGame { id: id.clone(), title: name.clone(), cover: file_name, category });
         games::save_custom_games(&g.custom);
         let entry = g.config.entry(key.clone()).or_default();
         entry.exe = Some(exe.clone());
@@ -1197,9 +1602,11 @@ fn remove_custom_game_now(c: &Rc<Ctx>, id: &str) {
     }
     {
         let mut theme = c.theme.borrow_mut();
-        let before = theme.hidden_games.len();
+        let before = theme.hidden_games.len() + theme.favorites.len() + theme.last_played.len();
         theme.hidden_games.retain(|k| k != &key);
-        if theme.hidden_games.len() != before {
+        theme.favorites.retain(|k| k != &key);
+        theme.last_played.remove(&key);
+        if theme.hidden_games.len() + theme.favorites.len() + theme.last_played.len() != before {
             theme.save();
         }
     }
@@ -1360,8 +1767,7 @@ struct ThpracGame {
     title: String,
 }
 
-/// Fallback error dialog used when native task dialogs are not available.
-#[cfg_attr(windows, allow(dead_code))]
+/// Show a thprac error inside the Mukyu Launcher window.
 fn thprac_failure_ui(c: &Rc<Ctx>, message: &str, info: ThpracGame) {
     super::focus_window(c);
     c.dialog(
@@ -1377,28 +1783,37 @@ fn thprac_failure_ui(c: &Rc<Ctx>, message: &str, info: ThpracGame) {
     );
 }
 
-/// Show a thprac error on a worker thread. On Windows this uses a native task
-/// dialog, so the error and the retry action stay visible over fullscreen games.
+/// Show a thprac error. The General setting picks the dialog inside the
+/// Mukyu Launcher window or the native dialog that stays over fullscreen games.
 fn report_thprac_failure(message: String, info: ThpracGame) {
-    std::thread::spawn(move || {
-        #[cfg(windows)]
-        {
-            let choice = crate::platform::task_dialog(
-                "Mukyu Launcher",
-                "thprac auto-inject failed",
-                &message,
-                &[("Choose thprac…", 100), ("OK", 1)],
-                1,
-            );
-            if choice == Some(100) {
-                post(move |c| choose_thprac_for_retry(&c, info));
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            post(move |c| thprac_failure_ui(&c, &message, info));
+    post(move |c| {
+        if c.theme.borrow().thprac_error_in_launcher {
+            thprac_failure_ui(c, &message, info);
+        } else {
+            report_thprac_failure_over_game(message, info);
         }
     });
+}
+
+/// Show the thprac error on a worker thread as a native task dialog, so the
+/// error and the retry action stay visible over fullscreen games. On other
+/// platforms the Slint dialog is used.
+fn report_thprac_failure_over_game(message: String, info: ThpracGame) {
+    #[cfg(windows)]
+    std::thread::spawn(move || {
+        let choice = crate::platform::task_dialog(
+            "Mukyu Launcher",
+            "thprac auto-inject failed",
+            &message,
+            &[("Choose thprac…", 100), ("OK", 1)],
+            1,
+        );
+        if choice == Some(100) {
+            post(move |c| choose_thprac_for_retry(&c, info));
+        }
+    });
+    #[cfg(not(windows))]
+    thprac_failure_ui(&ctx(), &message, info);
 }
 
 fn choose_thprac_for_retry(c: &Rc<Ctx>, info: ThpracGame) {
@@ -1558,6 +1973,16 @@ fn launch(c: &Rc<Ctx>, i: usize) {
             return;
         }
     };
+    {
+        let mut theme = c.theme.borrow_mut();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        theme.last_played.insert(info.key.clone(), now);
+        theme.save();
+    }
+    rebuild_cards(c);
     let lines = Arc::new(Mutex::new(Vec::new()));
     if proton {
         let mut log = games::open_launch_log(&plan.command, &runner, &info.key);

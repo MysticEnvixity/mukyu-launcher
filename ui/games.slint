@@ -15,9 +15,21 @@ export struct GameCardData {
     hidden: bool,
     clears: int,
     clear-total: int,
+    category: int,
+    favorite: bool,
+    last-played: string,
+    group-label: string,
+    group-level: int,
+    headers-before: int,
+    grid-row: int,
+    grid-col: int,
 }
 
 export enum LibraryMode { grid, split, carousel }
+
+export enum LibrarySort { release, category, favorites, recent }
+
+export enum LibraryType { all, mainline, fighting, spinoff, fangame }
 
 export global GamesApi {
     in-out property <[GameCardData]> cards;
@@ -33,6 +45,24 @@ export global GamesApi {
     in-out property <bool> any-unset: true;
     in-out property <LibraryMode> initial-library-mode: LibraryMode.grid;
     callback library-mode-changed(LibraryMode);
+    in-out property <LibrarySort> sort: LibrarySort.release;
+    callback sort-changed(LibrarySort);
+    in-out property <LibraryType> type-filter: LibraryType.all;
+    callback type-filter-changed(LibraryType);
+    in-out property <bool> only-installed: false;
+    callback toggle-only-installed();
+    in-out property <bool> favorites-only: false;
+    callback toggle-favorites-only();
+    in-out property <bool> not-played-only: false;
+    callback toggle-not-played-only();
+    in-out property <bool> hide-completed: false;
+    callback toggle-hide-completed();
+    in-out property <int> layout-rows: 0;
+    in-out property <int> layout-groups: 0;
+    in-out property <int> grid-columns: 5;
+    callback grid-columns-changed(int);
+    callback navigate-grid(int, int, int) -> int;
+    callback toggle-favorite(int);
 
     in-out property <bool> running-visible: false;
     in-out property <string> running-title;
@@ -73,6 +103,10 @@ export global GameSettingsApi {
     in-out property <bool> exe-exists: false;
     in-out property <bool> hidden: false;
     callback set-hidden(bool);
+    in-out property <bool> favorite: false;
+    callback toggle-favorite();
+    in-out property <int> category: 3;
+    callback set-category(int);
     in-out property <string> launch-options;
     in-out property <string> dosbox-status;
     callback runner-changed(int);
@@ -91,6 +125,7 @@ export global AddGameApi {
     in-out property <bool> open: false;
     in-out property <bool> busy: false;
     in-out property <string> name;
+    in-out property <int> category: 3;
     in-out property <string> exe;
     in-out property <string> cover-path;
     in-out property <image> cover-preview;
@@ -197,6 +232,7 @@ export component GameCard inherits Rectangle {
     in property <bool> blocked;
     callback clicked();
     callback cog-clicked();
+    callback favorite-clicked();
 
     property <bool> hot: ((ta.has-hover || cog.hovered) && !blocked) || settings-active || controller-selected;
     property <bool> pointer-pressing: false;
@@ -318,7 +354,7 @@ export component GameCard inherits Rectangle {
                 }
             }
 
-            if data.clear-total > 0 && data.clears > 0: Rectangle {
+            if SettingsApi.show-clear-badges && data.clear-total > 0 && data.clears > 0: Rectangle {
                 x: cover.x + cover.width - self.width - 10px;
                 y: cover.y + cover.height - self.height - 10px;
                 width: clears-badge-row.preferred-width;
@@ -388,6 +424,32 @@ export component GameCard inherits Rectangle {
                 open: root.settings-active;
                 blocked: root.blocked;
                 clicked => { root.cog-clicked(); }
+            }
+            fav := Rectangle {
+                property <bool> fav-hot: fav-ta.has-hover && !root.blocked;
+                x: cog.x - self.width - 6px;
+                y: cover.y + 9px;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: data.favorite ? Theme.accent : fav-hot ? #000000c8 : #00000080;
+                opacity: data.favorite || (root.hot && !root.blocked) ? 1 : 0;
+                visible: self.opacity > 0.01;
+                transform-scale: fav-hot ? 1.08 : 1;
+                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                animate opacity, background, transform-scale { duration: 180ms; easing: ease; }
+                Ico {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: data.favorite ? Icons.star : Icons.star-outline;
+                    size: 16px;
+                    color: data.favorite ? Theme.on-accent : white;
+                }
+                fav-ta := TouchArea {
+                    enabled: root.enabled && !root.blocked;
+                    mouse-cursor: pointer;
+                    clicked => { root.favorite-clicked(); }
+                }
             }
 
             info := VerticalLayout {
@@ -521,6 +583,7 @@ export component GameSettingsDialog inherits Rectangle {
     out property <length> content-height: header.height + body.preferred-height;
     private property <int> reset-generation: 0;
     private property <int> runner-request: 0;
+    private property <int> category-request: 0;
     private property <int> selection: -1;
     private property <bool> has-runner: !GameSettingsApi.pc98 && !GameSettingsApi.windows;
     private property <bool> has-download: GameSettingsApi.pc98
@@ -530,10 +593,12 @@ export component GameSettingsDialog inherits Rectangle {
     private property <int> remove-index: file-index + 1;
     private property <int> folder-index: remove-index + (GameSettingsApi.exe-exists ? 1 : 0);
     private property <int> shot-index: folder-index + ((!GameSettingsApi.pc98 && GameSettingsApi.exe-exists) ? 1 : 0);
-    private property <int> cover-index: shot-index + (GameSettingsApi.has-shots ? 1 : 0);
-    private property <int> options-index: cover-index + (GameSettingsApi.custom ? 1 : 0);
+    private property <int> category-index: shot-index + (GameSettingsApi.has-shots ? 1 : 0);
+    private property <int> cover-index: category-index + (GameSettingsApi.custom ? 1 : 0);
+    private property <int> options-index: category-index + ((GameSettingsApi.custom && !GameSettingsApi.pc98) ? 2 : 0);
     private property <int> hide-index: options-index + (GameSettingsApi.pc98 ? 0 : 1);
-    private property <int> remove-custom-index: hide-index + 1;
+    private property <int> favorite-index: hide-index + 1;
+    private property <int> remove-custom-index: favorite-index + 1;
     private property <int> close-index: remove-custom-index + (GameSettingsApi.custom ? 1 : 0);
     border-radius: 18px;
     clip: true;
@@ -556,6 +621,7 @@ export component GameSettingsDialog inherits Rectangle {
     changed shown => { if root.shown { scroll.scroll-to(0px); } }
     changed file-index => { root.selection = -1; }
     changed shot-index => { root.selection = -1; }
+    changed category-index => { root.selection = -1; }
     changed options-index => { root.selection = -1; }
     changed hide-index => { root.selection = -1; }
     changed close-index => { root.selection = -1; }
@@ -589,6 +655,10 @@ export component GameSettingsDialog inherits Rectangle {
             GameSettingsApi.options-committed(GameSettingsApi.launch-options);
         } else if root.selection == root.hide-index {
             GameSettingsApi.set-hidden(!GameSettingsApi.hidden);
+        } else if GameSettingsApi.custom && root.selection == root.category-index {
+            root.category-request += 1;
+        } else if root.selection == root.favorite-index {
+            GameSettingsApi.toggle-favorite();
         } else if GameSettingsApi.custom && root.selection == root.cover-index {
             GameSettingsApi.change-cover();
         } else if GameSettingsApi.custom && root.selection == root.remove-custom-index {
@@ -827,6 +897,37 @@ export component GameSettingsDialog inherits Rectangle {
                         font-size: Theme.base * 1.1;
                         clicked => { GameSettingsApi.random-shot(); }
                     }
+                    if GameSettingsApi.custom: VerticalLayout {
+                        spacing: 10px;
+                        SettingsLabel { text: "Game type:"; }
+                        Dropdown {
+                            reset-generation: root.reset-generation;
+                            open-request: root.category-request;
+                            selected-by-controller: root.active && root.selection == root.category-index;
+                            controller-pressed: root.controller-pressed && self.selected-by-controller;
+                            changed selected-by-controller => {
+                                if self.selected-by-controller { root.reveal(self.absolute-position.y, self.height); }
+                            }
+                            h: 40px;
+                            radius: 10px;
+                            centered: false;
+                            font-size: Theme.base * 1.1;
+                            items: [{ text: "Mainline", enabled: true }, { text: "Fighting", enabled: true }, { text: "Spinoff", enabled: true }, { text: "Fangame", enabled: true }];
+                            current: GameSettingsApi.category;
+                            bg: Theme.alpha(Theme.accent, 0.14);
+                            fg: Theme.fg;
+                            hover-tint: Theme.alpha(Theme.accent, 0.10);
+                            popup-bg: Theme.mix(Theme.surface-high, Theme.accent, 0.08);
+                            popup-fg: Theme.fg;
+                            popup-selected: Theme.alpha(Theme.accent, 0.22);
+                            popup-selected-fg: Theme.fg;
+                            popup-hover: Theme.alpha(Theme.accent, 0.12);
+                            popup-radius: 14px;
+                            row-radius: 10px;
+                            min-popup-width: 160px;
+                            selected(i) => { GameSettingsApi.category = i; GameSettingsApi.set-category(i); }
+                        }
+                    }
                     if GameSettingsApi.custom: GameSettingsButton {
                         selected: root.active && root.selection == root.cover-index;
                         controller-pressed: root.controller-pressed && self.selected;
@@ -859,6 +960,17 @@ export component GameSettingsDialog inherits Rectangle {
                     text: GameSettingsApi.hidden ? "Show in Game Library" : "Hide from Game Library";
                     font-size: Theme.base * 1.1;
                     clicked => { GameSettingsApi.set-hidden(!GameSettingsApi.hidden); }
+                }
+                GameSettingsButton {
+                    selected: root.active && root.selection == root.favorite-index;
+                    controller-pressed: root.controller-pressed && self.selected;
+                    reveal(y, h) => { root.reveal(y, h); }
+                    has-icon: true;
+                    icon: GameSettingsApi.favorite ? Icons.star : Icons.star-outline;
+                    icon-size: 16px;
+                    text: GameSettingsApi.favorite ? "Remove from favorites" : "Add to favorites";
+                    font-size: Theme.base * 1.1;
+                    clicked => { GameSettingsApi.toggle-favorite(); }
                 }
                 if GameSettingsApi.custom: GameSettingsButton {
                     selected: root.active && root.selection == root.remove-custom-index;
@@ -960,6 +1072,27 @@ export component AddGameDialog inherits Rectangle {
                 text <=> AddGameApi.name;
                 placeholder: "e.g. Touhou 6: New Classic";
                 font-size: Theme.base * 1.1;
+            }
+            SettingsLabel { text: "Game type"; }
+            Dropdown {
+                h: 40px;
+                radius: 10px;
+                centered: false;
+                font-size: Theme.base * 1.1;
+                items: [{ text: "Mainline", enabled: true }, { text: "Fighting", enabled: true }, { text: "Spinoff", enabled: true }, { text: "Fangame", enabled: true }];
+                current: AddGameApi.category;
+                bg: Theme.alpha(Theme.fg, 0.06);
+                fg: Theme.fg;
+                hover-tint: Theme.alpha(Theme.fg, 0.07);
+                popup-bg: Theme.surface-high;
+                popup-fg: Theme.fg;
+                popup-selected: Theme.alpha(Theme.accent, 0.22);
+                popup-selected-fg: Theme.fg;
+                popup-hover: Theme.alpha(Theme.fg, 0.07);
+                popup-radius: 14px;
+                row-radius: 10px;
+                min-popup-width: 160px;
+                selected(i) => { AddGameApi.category = i; }
             }
             SettingsLabel { text: "Cover art"; }
             HorizontalLayout {
@@ -1570,6 +1703,7 @@ component LibraryDetails inherits Rectangle {
     in property <bool> settings-open;
     callback play-or-setup();
     callback settings();
+    callback toggle-favorite();
 
     private property <length> inset: clamp(self.width * 0.028, 12px, 26px);
     private property <bool> side-by-side: content.width >= 410px;
@@ -1584,6 +1718,10 @@ component LibraryDetails inherits Rectangle {
     animate background, border-color { duration: 260ms; easing: Ease.standard; }
 
     selection-motion := LibrarySelectionMotion { index: root.selection; }
+
+    pure function category-name(c: int) -> string {
+        return c == 1 ? "FIGHTING" : c == 2 ? "SPINOFF" : c == 3 ? "FANGAME" : "MAINLINE";
+    }
 
     content := Rectangle {
         x: (parent.width - self.width) / 2;
@@ -1662,12 +1800,17 @@ component LibraryDetails inherits Rectangle {
             height: self.preferred-height;
             spacing: 10px;
 
-            Text {
-                text: root.number == "" ? "CUSTOM GAME" : "TOUHOU " + root.number;
+            if SettingsApi.show-game-type-labels: Text {
+                text: (root.number == "" ? "CUSTOM GAME" : "TOUHOU " + root.number) + "  ·  " + root.category-name(root.game.category);
                 color: Theme.fg-dim;
                 font-size: max(11px, Theme.base * 0.9);
                 font-weight: 650;
                 letter-spacing: 1.6px;
+            }
+            if SettingsApi.show-last-played: Text {
+                text: "Last played: " + root.game.last-played;
+                color: Theme.fg-dim;
+                font-size: max(11px, Theme.base * 0.85);
             }
             Rectangle {
                 height: detail-title.preferred-height;
@@ -1722,6 +1865,22 @@ component LibraryDetails inherits Rectangle {
                         open: root.settings-open;
                         clicked => { root.settings(); }
                     }
+                    IconBtn {
+                        size: 44px;
+                        radius: 22px;
+                        icon-size: 18px;
+                        icon: root.game.favorite ? Icons.star : Icons.star-outline;
+                        fg: root.game.favorite ? Theme.accent : Theme.fg-dim;
+                        fg-hover: Theme.fg;
+                        bg: Theme.alpha(Theme.fg, 0.06);
+                        bg-hover: Theme.alpha(Theme.fg, 0.12);
+                        enabled: root.enabled;
+                        accessible-role: button;
+                        accessible-label: root.game.favorite ? "Remove from favorites" : "Add to favorites";
+                        accessible-enabled: root.enabled;
+                        accessible-action-default => { if root.enabled { root.toggle-favorite(); } }
+                        clicked => { root.toggle-favorite(); }
+                    }
                 }
             }
         }
@@ -1739,11 +1898,14 @@ component GameLibrarySplitView inherits Rectangle {
     private property <bool> keyboard-selection: false;
     private property <length> row-height: 49px;
     private property <length> list-inset: 8px;
+    private property <length> heading-h: 30px;
     private property <bool> has-games: GamesApi.cards.length > 0;
+    private property <int> selection-headers: root.has-games
+        ? GamesApi.cards[clamp(root.selection, 0, GamesApi.cards.length - 1)].headers-before : 0;
 
     changed selection => {
-        let row-top = root.list-inset + root.selection * root.row-height;
-        list.reveal-range(row-top - root.list-inset, row-top + root.row-height + root.list-inset);
+        let row-top = root.list-inset + root.selection * root.row-height + root.selection-headers * root.heading-h;
+        list.reveal-range(row-top - root.list-inset, row-top + root.row-height + root.heading-h + root.list-inset);
     }
 
     function pick(index: int, from-keyboard: bool) {
@@ -1803,12 +1965,12 @@ component GameLibrarySplitView inherits Rectangle {
             y: 1px;
             width: parent.width - 2px;
             height: parent.height - 2px;
-            content-height: 2 * root.list-inset + root.row-height * GamesApi.cards.length;
+            content-height: 2 * root.list-inset + root.row-height * GamesApi.cards.length + GamesApi.layout-groups * root.heading-h;
             interactive: root.enabled;
 
             Rectangle {
                 x: root.list-inset;
-                y: root.list-inset + root.selection * root.row-height;
+                y: root.list-inset + root.selection * root.row-height + root.selection-headers * root.heading-h;
                 width: parent.width - 2 * root.list-inset;
                 height: root.row-height - 3px;
                 border-radius: 14px;
@@ -1819,9 +1981,21 @@ component GameLibrarySplitView inherits Rectangle {
                 animate y { duration: root.selection-duration; easing: Ease.emphasized; }
                 animate background, border-color { duration: 175ms; easing: Ease.standard; }
             }
+            for game[i] in GamesApi.cards: Text {
+                visible: game.group-label != "";
+                x: root.list-inset + 12px;
+                y: root.list-inset + i * root.row-height + (game.headers-before - 1) * root.heading-h;
+                width: parent.width - 2 * root.list-inset - 24px;
+                height: root.heading-h;
+                text: game.group-label;
+                color: Theme.fg-dim;
+                font-size: Theme.base * 0.9;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
             for game[i] in GamesApi.cards: LibraryRow {
                 x: root.list-inset;
-                y: root.list-inset + i * root.row-height;
+                y: root.list-inset + i * root.row-height + game.headers-before * root.heading-h;
                 width: parent.width - 2 * root.list-inset;
                 height: root.row-height - 3px;
                 game-icon: game.icon.width > 0 ? game.icon : game.cover;
@@ -1851,6 +2025,7 @@ component GameLibrarySplitView inherits Rectangle {
         settings-open: GamesApi.settings-open && GamesApi.settings-key == self.game.key;
         play-or-setup => { GamesApi.card-clicked(root.selection); }
         settings => { root.settings(root.selection); }
+        toggle-favorite => { GamesApi.toggle-favorite(root.selection); }
     }
 }
 
@@ -1943,6 +2118,10 @@ component GameLibraryCarousel inherits Rectangle {
     private property <length> cover-size: max(0px, min(540px, self.width * 0.40, stage-height - info.height - details-gap - 2 * rail-padding));
     private property <length> stack-height: rail.height + details-gap + info.height;
     private property <length> spacing: cover-size * 0.89 + 16px;
+
+    pure function category-name(c: int) -> string {
+        return c == 1 ? "Fighting" : c == 2 ? "Spinoff" : c == 3 ? "Fangame" : "Mainline";
+    }
     private property <float> distance-to-center: abs(position - turn);
     animate position { duration: dragging ? 0ms : 330ms; easing: cubic-bezier(0.24, 0.72, 0.24, 1); }
 
@@ -2088,6 +2267,15 @@ component GameLibraryCarousel inherits Rectangle {
                 opacity: 0.55 + 0.45 * selection-motion.progress;
             }
         }
+        if SettingsApi.show-game-type-labels: Text {
+            text: root.category-name(root.game.category);
+            color: Theme.fg-dim;
+            font-size: max(11px, Theme.base * 0.9);
+            font-weight: 650;
+            letter-spacing: 1px;
+            horizontal-alignment: center;
+            opacity: 0.55 + 0.45 * selection-motion.progress;
+        }
         HorizontalLayout {
             alignment: center;
             spacing: 10px;
@@ -2104,6 +2292,22 @@ component GameLibraryCarousel inherits Rectangle {
                 enabled: info.available;
                 open: GamesApi.settings-open && GamesApi.settings-key == root.game.key;
                 clicked => { root.settings(root.selected); }
+            }
+            IconBtn {
+                size: 44px;
+                radius: 22px;
+                icon-size: 18px;
+                icon: root.game.favorite ? Icons.star : Icons.star-outline;
+                fg: root.game.favorite ? Theme.accent : Theme.fg-dim;
+                fg-hover: Theme.fg;
+                bg: Theme.alpha(Theme.fg, 0.06);
+                bg-hover: Theme.alpha(Theme.fg, 0.12);
+                enabled: info.available;
+                accessible-role: button;
+                accessible-label: root.game.favorite ? "Remove from favorites" : "Add to favorites";
+                accessible-enabled: info.available;
+                accessible-action-default => { if info.available { GamesApi.toggle-favorite(root.selected); } }
+                clicked => { GamesApi.toggle-favorite(root.selected); }
             }
         }
     }
@@ -2191,6 +2395,35 @@ component LibraryUnhideButton inherits Rectangle {
     }
 }
 
+component LibraryFilterChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    private property <bool> hot: enabled && ta.has-hover;
+    width: label-text.preferred-width + 16px;
+    height: 30px;
+    border-radius: 15px;
+    border-width: 1px;
+    border-color: active ? Theme.alpha(Theme.accent, 0.55) : hot ? Theme.alpha(Theme.fg, 0.22) : Theme.alpha(Theme.fg, 0.10);
+    background: active ? Theme.alpha(Theme.accent, 0.22) : hot ? Theme.alpha(Theme.fg, 0.10) : Theme.alpha(Theme.fg, 0.045);
+    opacity: enabled ? 1 : 0.4;
+    animate background, border-color { duration: 150ms; }
+    label-text := Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        font-size: Theme.base * 0.8;
+        font-weight: root.active ? 700 : 600;
+        color: root.active ? Theme.fg : Theme.alpha(Theme.fg, 0.85);
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component GamesPage inherits Rectangle {
     in property <bool> controller-pressed;
     in property <bool> settings-pressed;
@@ -2204,13 +2437,28 @@ export component GamesPage inherits Rectangle {
     property <length> avail: root.width - 2 * side-pad;
     property <int> cols: max(1, floor((avail + gap) / (210px + gap)));
     property <length> cell-w: (avail - (cols - 1) * gap) / cols;
-    property <int> rows: ceil(GamesApi.cards.length / cols);
     property <length> row-h: GamesApi.any-unset ? 270px : 250px;
 
     private property <LibraryMode> mode: GamesApi.initial-library-mode;
     private property <bool> split-opened: GamesApi.initial-library-mode == LibraryMode.split;
     private property <bool> carousel-opened: GamesApi.initial-library-mode == LibraryMode.carousel;
-    private property <length> content-top: header.y + header.preferred-height + 4px;
+    private property <length> heading-h: 34px;
+    private property <length> content-top: header.y + header.preferred-height + 50px;
+    private property <[{ kind: LibraryType, label: string }]> type-filters: [
+        { kind: LibraryType.all, label: "All" },
+        { kind: LibraryType.mainline, label: "Mainline" },
+        { kind: LibraryType.fighting, label: "Fighting" },
+        { kind: LibraryType.spinoff, label: "Spinoff" },
+        { kind: LibraryType.fangame, label: "Fangame" },
+    ];
+    init => {
+        GamesApi.grid-columns = root.cols;
+        GamesApi.grid-columns-changed(root.cols);
+    }
+    changed cols => {
+        GamesApi.grid-columns = root.cols;
+        GamesApi.grid-columns-changed(root.cols);
+    }
     private property <length> running-bar-margin: 14px;
     private property <length> running-bar-footprint: running-bar.height + running-bar-margin;
     private property <float> running-bar-progress: GamesApi.running-visible ? 1 : 0;
@@ -2241,12 +2489,10 @@ export component GamesPage inherits Rectangle {
         } else if root.mode == LibraryMode.carousel {
             root.carousel-turn += dx;
         } else {
-            let row = floor(root.grid-selection / root.cols);
-            let column = mod(root.grid-selection, root.cols);
-            let next-row = clamp(row + dy, 0, max(0, root.rows - 1));
-            let next-column = clamp(column + dx, 0, root.cols - 1);
-            root.grid-selection = min(next-row * root.cols + next-column, GamesApi.cards.length - 1);
-            let y = 14px + floor(root.grid-selection / root.cols) * (root.row-h + root.gap);
+            let next = GamesApi.navigate-grid(root.grid-selection, dx, dy);
+            root.grid-selection = clamp(next, 0, GamesApi.cards.length - 1);
+            let card = GamesApi.cards[root.grid-selection];
+            let y = 14px + card.group-level * root.heading-h + card.grid-row * (root.row-h + root.gap);
             scroller.reveal-range(y - 14px, y + root.row-h + root.running-bar-footprint + 8px);
         }
     }
@@ -2260,6 +2506,12 @@ export component GamesPage inherits Rectangle {
     public function controller-settings() {
         if root.enabled && root.current-game >= 0 && root.current-game < GamesApi.cards.length {
             GamesApi.open-settings(root.current-game);
+        }
+    }
+
+    public function controller-favorite() {
+        if root.enabled && root.current-game >= 0 && root.current-game < GamesApi.cards.length {
+            GamesApi.toggle-favorite(root.current-game);
         }
     }
 
@@ -2317,7 +2569,7 @@ export component GamesPage inherits Rectangle {
     unhide-all-btn := LibraryUnhideButton {
         x: hidden-toggle.x + hidden-toggle.width + 6px;
         y: hidden-toggle.y + (hidden-toggle.height - self.height) / 2;
-        visible: GamesApi.show-hidden && GamesApi.hidden-count > 0 && self.x + self.width < random-button.x - 8px;
+        visible: GamesApi.show-hidden && GamesApi.hidden-count > 0 && self.x + self.width < sort-dropdown.x - 8px;
         enabled: root.enabled && self.visible;
         label: GamesApi.hidden-count == 1 ? "Unhide 1 game" : "Unhide " + GamesApi.hidden-count + " games";
         clicked => { GamesApi.unhide-all(); }
@@ -2337,6 +2589,81 @@ export component GamesPage inherits Rectangle {
         label: "Random game";
         enabled: root.enabled;
         clicked => { GamesApi.random-game(); }
+    }
+
+    sort-dropdown := Dropdown {
+        x: random-button.x - self.width - 8px;
+        y: header.y + (header.preferred-height - self.height) / 2;
+        width: 184px;
+        h: 36px;
+        radius: 10px;
+        centered: false;
+        font-size: Theme.base * 0.86;
+        items: [{ text: "Sort: Release order", enabled: true }, { text: "Sort: Game type", enabled: true }, { text: "Sort: Favorites first", enabled: true }, { text: "Sort: Last played", enabled: true }];
+        current: GamesApi.sort == LibrarySort.category ? 1 : GamesApi.sort == LibrarySort.favorites ? 2 : GamesApi.sort == LibrarySort.recent ? 3 : 0;
+        bg: Theme.alpha(Theme.fg, 0.06);
+        fg: Theme.fg;
+        hover-tint: Theme.alpha(Theme.fg, 0.07);
+        popup-bg: Theme.surface-high;
+        popup-fg: Theme.fg;
+        popup-selected: Theme.alpha(Theme.accent, 0.22);
+        popup-selected-fg: Theme.fg;
+        popup-hover: Theme.alpha(Theme.fg, 0.07);
+        popup-radius: 14px;
+        row-radius: 10px;
+        min-popup-width: 184px;
+        selected(i) => {
+            let next = i == 1 ? LibrarySort.category : i == 2 ? LibrarySort.favorites : i == 3 ? LibrarySort.recent : LibrarySort.release;
+            GamesApi.sort = next;
+            GamesApi.sort-changed(next);
+        }
+    }
+
+    filter-bar := HorizontalLayout {
+        x: root.side-pad;
+        y: header.y + header.preferred-height + 12px;
+        width: root.width - 2 * root.side-pad;
+        height: 30px;
+        spacing: 5px;
+        alignment: start;
+        for f in root.type-filters: LibraryFilterChip {
+            label: f.label;
+            active: GamesApi.type-filter == f.kind;
+            enabled: root.enabled;
+            clicked => {
+                GamesApi.type-filter = f.kind;
+                GamesApi.type-filter-changed(f.kind);
+            }
+        }
+        Rectangle {
+            width: 1px;
+            height: 30px;
+            background: Theme.alpha(Theme.fg, 0.10);
+        }
+        LibraryFilterChip {
+            label: "Ready to play";
+            active: GamesApi.only-installed;
+            enabled: root.enabled;
+            clicked => { GamesApi.toggle-only-installed(); }
+        }
+        LibraryFilterChip {
+            label: "Favorites";
+            active: GamesApi.favorites-only;
+            enabled: root.enabled;
+            clicked => { GamesApi.toggle-favorites-only(); }
+        }
+        LibraryFilterChip {
+            label: "Not played yet";
+            active: GamesApi.not-played-only;
+            enabled: root.enabled;
+            clicked => { GamesApi.toggle-not-played-only(); }
+        }
+        LibraryFilterChip {
+            label: "Hide completed";
+            active: GamesApi.hide-completed;
+            enabled: root.enabled;
+            clicked => { GamesApi.toggle-hide-completed(); }
+        }
     }
 
     public function focus-search() {
@@ -2363,7 +2690,10 @@ export component GamesPage inherits Rectangle {
         y: root.content-top + 20px;
         text: GamesApi.search != ""
             ? "No games match your search."
-            : "No games to show. Use the eye button to reveal hidden games.";
+            : (GamesApi.type-filter != LibraryType.all || GamesApi.only-installed || GamesApi.favorites-only
+                || GamesApi.not-played-only || GamesApi.hide-completed)
+                ? "No games match these filters."
+                : "No games to show. Use the eye button to reveal hidden games.";
         font-size: Theme.base;
         color: Theme.fg-dim;
     }
@@ -2374,12 +2704,23 @@ export component GamesPage inherits Rectangle {
         opacity: grid-transition.progress;
         visible: self.opacity > 0;
         interactive: root.enabled && grid-transition.active;
-        content-height: 14px + rows * row-h + (rows - 1) * gap + 96px;
+        content-height: 14px + GamesApi.layout-groups * root.heading-h + GamesApi.layout-rows * (root.row-h + root.gap) - root.gap + 96px;
+        for card[i] in GamesApi.cards: Text {
+            visible: card.group-label != "";
+            x: root.side-pad + 2px;
+            y: 14px + (card.group-level - 1) * root.heading-h + card.grid-row * (root.row-h + root.gap);
+            height: root.heading-h - 6px;
+            text: card.group-label;
+            color: Theme.fg-dim;
+            font-size: Theme.base * 1.15;
+            font-weight: 800;
+            vertical-alignment: center;
+        }
         for card[i] in GamesApi.cards: GameCard {
             data: card;
             index: i;
-            x: root.side-pad + mod(i, root.cols) * (root.cell-w + root.gap) + (root.cell-w - 210px) / 2;
-            y: 14px + floor(i / root.cols) * (root.row-h + root.gap);
+            x: root.side-pad + card.grid-col * (root.cell-w + root.gap) + (root.cell-w - 210px) / 2;
+            y: 14px + card.group-level * root.heading-h + card.grid-row * (root.row-h + root.gap);
             running: GamesApi.running-key == card.key && GamesApi.running-visible;
             pad-target: root.grid-selection == i;
             controller-selected: root.nav-active && root.grid-selection == i;
@@ -2392,6 +2733,10 @@ export component GamesPage inherits Rectangle {
             cog-clicked => {
                 root.grid-selection = i;
                 GamesApi.open-settings(i);
+            }
+            favorite-clicked => {
+                root.grid-selection = i;
+                GamesApi.toggle-favorite(i);
             }
         }
     }

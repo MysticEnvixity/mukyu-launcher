@@ -177,8 +177,10 @@ another term.
   **Auto-inject thprac on launch** switch (default on) turns automatic attach on
   or off without forgetting the saved path. The **Close launcher after thprac
   injects** switch (default off) quits the launcher once thprac attaches. The
-  General page scrolls and shows a scrollbar when the window is too short for
-  all rows.
+  **thprac error dialog** selector (default **Over games**) keeps the native
+  dialog on top of fullscreen games; **In launcher** shows errors only in the
+  dialog inside the Mukyu Launcher window. The General page scrolls and shows a
+  scrollbar when the window is too short for all rows.
 - **On launch:** when auto-inject is on, a game is started from the library and
   thprac is set, the launcher starts the game normally and attaches thprac in
   the background (see `src/thprac.rs`). Steam launches are skipped for
@@ -216,10 +218,12 @@ another term.
   does not look at thprac's log files. A game that already has the signature is
   treated as attached.
 - **Errors:** if the saved path is not found, if thprac cannot be started, or
-  if the signature does not appear in the game process, a dialog says so. On
-  Windows this is a native task dialog that stays on top of fullscreen games
-  without taking focus. The game stays fullscreen and the first click on
-  **Choose thprac…** or **OK** hits the button. **Choose thprac…** opens the file
+  if the signature does not appear in the game process, a dialog says so. With
+  the **thprac error dialog** setting on **Over games**, Windows uses a native
+  task dialog that stays on top of fullscreen games without taking focus. The
+  game stays fullscreen and the first click on **Choose thprac…** or **OK**
+  hits the button. With **In launcher**, the error opens inside the Mukyu
+  Launcher window and takes focus like other launcher dialogs. **Choose thprac…** opens the file
   picker (which takes focus from the game), saves the new executable and runs
   `retry_inject_async` against the running game. If the retry attaches and
   close-after is on, the launcher quits; otherwise a **thprac attached** dialog
@@ -244,15 +248,72 @@ another term.
 - **Clear badge on cards:** tracker games show a `Clears x/y` pill on the cover
   (for example `Clears 5/20`). Counters refresh when returning to the Games tab
   and seed from `onecc.json` at startup.
+- **Sort:** a **Sort** dropdown in the library header (left of **Random
+  game**) switches between **Release order** (default), **Game type**,
+  **Favorites first** and **Last played**. Game type order is mainline
+  (TH1–TH20 and Touhou 6 New Classic), fighting (TH7.5, TH10.5, TH12.3,
+  TH13.5, TH14.5, TH15.5, TH17.5), spinoff (TH9.5, TH12.5, TH12.8, TH14.3,
+  TH16.5, TH18.5), then fangame (only custom games set to Fangame). Release
+  order stays inside each group. **Favorites first** puts
+  favorite games first; **Last played** puts recently launched games first
+  (games never played go last). The choice applies to Grid, Split view and
+  Carousel, combines with search, filters and hidden games, and is saved in
+  `ui_settings.json` as `library_sort` (`release`, `category`, `favorites` or
+  `recent`).
+- **Game type headings:** with **Sort: Game type**, Grid and Split view show
+  **Mainline**, **Fighting**, **Spinoff** and **Fangame** headings above each
+  group, and each group starts on a new grid row. Split details and Carousel
+  show the game type label above the action buttons instead. **Show group
+  headings (Game type sort)** in General settings turns the headings off;
+  **Show game type labels in game details** hides the type label instead.
+  Arrow-key navigation in Grid follows the visible rows and headings.
+- **Filters:** a filter bar below the library header has type chips (**All**,
+  **Mainline**, **Fighting**, **Spinoff**, **Fangame**), a **Ready to play**
+  chip (only games with a game file set), a **Favorites** chip, a **Not played
+  yet** chip (only games with no saved launch time) and a **Hide completed**
+  chip (hides games whose clears tracker is full, for example `Clears 20/20`).
+  Filters combine with each other, with search and with hidden-game settings,
+  and are saved in `ui_settings.json` as `library_type_filter` (`all`,
+  `mainline`, `fighting`, `spinoff`, `fangame`), `library_only_installed`,
+  `library_favorites_only`, `library_not_played_only` and
+  `library_hide_completed`.
+- **Favorites:** a star button appears on a card when hovered and stays
+  visible on favorite cards. Split details, Carousel and each game's settings
+  dialog have a favorite button too. On the Game Library tab, `Ctrl+D` or the
+  controller favorite button toggles the favorite on the selected game.
+  Favorites are saved in `ui_settings.json` under `favorites` as a list of game
+  keys (built-in keys such as `th6`, custom keys such as `custom-<id>`).
+  Removing a custom game also removes its favorite and last-played entries.
+- **Last played:** a game's launch time is saved in `ui_settings.json` under
+  `last_played` (game key to Unix seconds) after the game process starts.
+  **Sort: Last played** uses these times. Split view details show
+  `Last played: ...` (for example `Just now`, `5 min ago`, `2 h ago`,
+  `3 days ago`, or a date after a week), or `Never` before the first launch.
+  **Show last played in game details** in General settings hides this line.
+- **More General settings:** **Show clear counters on cards**
+  (`show_clear_badges`, default on) hides the `Clears x/y` pill on cards.
+  **Show group headings (Game type sort)** (`show_group_headings`, default on)
+  turns the headings off and packs the groups without heading space.
+  **Show game type labels in game details** (`show_game_type_labels`, default
+  on) hides the type label in Split details and Carousel. **Show last played
+  in game details** (`show_last_played`, default on) hides the last-played
+  line. **Confirm before stopping a game** (`confirm_stop_game`, default off)
+  shows a dialog before the **Stop** button closes the running game.
 - **Settings handling:** `hide_library_view_button` still hides the grid-view
   toggle as in upstream; the eye toggle is separate.
 - **Custom games:** the `+ Add game` button in the library header opens a form
-  for a name, a cover image (PNG, JPG, WebP, BMP or GIF) and a game `.exe`.
-  Custom games are saved in `%APPDATA%\mukyulauncher\custom_games.json`, the
-  cover is copied to `%APPDATA%\mukyulauncher\custom_covers\`, and the `.exe`
-  is kept in `games_config.json` under the key `custom-<id>`. A custom game
-  behaves like a normal card (launch, thprac, hide, clear-free) and its
-  settings dialog has **Change cover art…** and **Remove custom game**.
+  for a name, a game type, a cover image (PNG, JPG, WebP, BMP or GIF) and a
+  game `.exe`. The **Game type** dropdown offers Mainline, Fighting, Spinoff
+  and Fangame (the default). Custom games are saved in
+  `%APPDATA%\mukyulauncher\custom_games.json` with a `category` field
+  (`mainline`, `fighting`, `spinoff` or `fangame`; old entries without it
+  load as Fangame), the cover is copied to
+  `%APPDATA%\mukyulauncher\custom_covers\`, and the `.exe` is kept in
+  `games_config.json` under the key `custom-<id>`. A custom game behaves like
+  a normal card (launch, thprac, hide, favorite, clear-free) and its settings
+  dialog has a **Game type** dropdown, **Change cover art…** and **Remove
+  custom game**. Changing the type updates the filter groups, headings and
+  sort order at once.
 - **No playtime tracking:** the launcher does not count or show playtime; the
   games keep their own play time. The "Now Playing" bar only shows the title
   and the Stop button.
@@ -274,10 +335,11 @@ another term.
   an **Open game folder** button that opens the folder of its `.exe` (or ROM)
   in the system file manager.
 - **Keyboard shortcuts:** `Ctrl+1` to `Ctrl+5` switch tabs, `Ctrl+F` focuses
-  the Game Library search box, `F5` opens **Random game**, and `Esc` closes
-  open dialogs (already present). Arrow keys move menu, dialog, library, music,
-  Print Works and Clears cell selections, and Enter/Space confirms the selection.
-  Shortcuts are handled in the root key handler in `ui/app.slint`.
+  the Game Library search box, `Ctrl+D` toggles a favorite on the selected Game
+  Library game, `F5` opens **Random game**, and `Esc` closes open dialogs
+  (already present). Arrow keys move menu, dialog, library, music, Print Works
+  and Clears cell selections, and Enter/Space confirms the selection. Shortcuts
+  are handled in the root key handler in `ui/app.slint`.
 
 ### Stats tab
 
@@ -317,12 +379,12 @@ clear tracker:
 | thprac settings rows, switches and General scrollbar | `ui/settings.slint`, `src/app/mod.rs` |
 | thprac attach call, watcher start and error recovery flow | `src/app/games_ui.rs` |
 | native task dialog, window raise helpers and Common Controls v6 manifest | `src/platform.rs`, `build.rs`, `packaging/windows/app.manifest` |
-| `auto_inject_thprac` and `close_after_thprac` settings (`ui_settings.json`) | `src/theme.rs` |
+| `auto_inject_thprac`, `close_after_thprac` and `thprac_error_in_launcher` settings (`ui_settings.json`) | `src/theme.rs` |
 | Windows smoke, release verification and release refresh scripts | `scripts/smoke_windows.ps1`, `scripts/verify_release.ps1`, `scripts/release_refresh.ps1` |
 | Clears page markup, cells and toolbar | `ui/onecc.slint` |
 | Stats tab markup and models | `ui/stats.slint` |
-| Hidden-game/show-hidden settings (`ui_settings.json`) | `src/theme.rs` |
-| Library filtering, search, hiding, clear counters, Unhide all | `src/app/games_ui.rs`, `ui/games.slint` |
+| Library view, sort, filters, favorites, last played, display and stop-confirm settings (`ui_settings.json`) | `src/theme.rs` |
+| Library filtering, search, sorting, headings, favorites, hiding, clear counters, Unhide all, custom game types | `src/app/games_ui.rs`, `ui/games.slint`, `src/games.rs` |
 | Tab labels, pages, tab refresh hooks | `ui/app.slint`, `src/app/mod.rs` |
 | Controller tab limits | `src/app/controller.rs` |
 
